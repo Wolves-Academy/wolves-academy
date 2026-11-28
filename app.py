@@ -11,6 +11,7 @@ import os
 import re
 import subprocess
 import threading
+import time
 import urllib.parse
 from datetime import date, datetime, timedelta
 from functools import wraps
@@ -2294,8 +2295,22 @@ def _startup_error(e):
         msg = "No database configured: set DATABASE_URL (Supabase Transaction pooler URI) in Vercel. " + msg
     print("[startup]", msg)
 
+    state = {"down": True, "last_try": time.monotonic()}
+
     @app.before_request
     def _db_down():
+        # self-heal: a paused/restarting database comes back without a redeploy
+        if not state["down"]:
+            return None
+        if time.monotonic() - state["last_try"] > 10:
+            state["last_try"] = time.monotonic()
+            try:
+                db.init_db()
+                state["down"] = False
+                print("[startup] database reachable again")
+                return None
+            except Exception as again:  # noqa: BLE001
+                print("[startup] still down:", type(again).__name__)
         from markupsafe import escape
         return (f"<h1>Wolves Sports Academy is not connected to its database</h1><p>{escape(msg)}</p>"
                 "<p>Fix the Vercel environment variables, then redeploy.</p>", 503)
