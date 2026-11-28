@@ -2,6 +2,15 @@
 """v14 strings: finance, payments, insights, settings. Arabic in Jordanian dialect."""
 
 EN = {
+    "fin_reset_title": "Reset finance",
+    "fin_reset_hint": "Deletes every payment, subscription, salary payout and expense. Players, groups, coaches and attendance stay. Use it to clear test data. This cannot be undone — export to Excel first if you need a copy.",
+    "fin_reset_recurring": "Also delete recurring monthly costs (rent, etc.)",
+    "fin_reset_type": "Type RESET to confirm",
+    "fin_reset_btn": "Reset all finance",
+    "fin_reset_confirm": "Delete ALL payments, subscriptions, salaries and expenses? This cannot be undone.",
+    "fin_reset_done": "Finance reset. All money records are cleared.",
+    "fin_reset_typo": "Not reset: type RESET exactly.",
+    "pay_cancel": "Cancel",
     "exp_cat_water": "Water",
     "m_month": "Month",
     "m_runway": "covers {n} months of costs",
@@ -42,6 +51,15 @@ EN = {
 }
 
 AR = {
+    "fin_reset_title": "تصفير الحسابات",
+    "fin_reset_hint": "بيحذف كل الدفعات والاشتراكات والرواتب والمصاريف. اللاعبين والمجموعات والمدربين والحضور بيضلوا. استعمله لمسح بيانات التجربة. ما في رجعة — نزّل نسخة Excel قبل إذا بدك.",
+    "fin_reset_recurring": "كمان احذف المصاريف الشهرية الثابتة (الإيجار وغيره)",
+    "fin_reset_type": "اكتب RESET للتأكيد",
+    "fin_reset_btn": "صفّر كل الحسابات",
+    "fin_reset_confirm": "بدك تحذف كل الدفعات والاشتراكات والرواتب والمصاريف؟ ما في رجعة.",
+    "fin_reset_done": "تم التصفير. كل الحسابات انمسحت.",
+    "fin_reset_typo": "ما تصفّر: اكتب RESET بالزبط.",
+    "pay_cancel": "إلغاء",
     "exp_cat_water": "مي",
     "m_month": "الشهر",
     "m_runway": "بتغطي مصاريف {n} شهر",

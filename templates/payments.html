@@ -39,6 +39,10 @@
         </div>
         <a class="sub num hover:text-accent" href="/receipt/{{ r.id }}">{{ r.receipt_no }}</a>
         <span class="num font-bold w-20 text-end">{{ money(r.amount) }}</span>
+        <form method="post" action="/payments/{{ r.id }}/delete" onsubmit="return confirm({{ t('confirm_delete_payment')|tojson }})">
+          <input type="hidden" name="back" value="{{ request.full_path }}">
+          <button class="btn btn-danger btn-xs" title="{{ t('delete_payment') }}">{{ t('pay_cancel') }}</button>
+        </form>
       </div>
       {% else %}
       <div class="empty">{{ t('no_payments_month') }}</div>

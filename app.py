@@ -1019,6 +1019,19 @@ def payment_delete(pay_id):
     return redirect(request.form.get("back") or (url_for("player_card", pid=pid) if pid else url_for("payments_page")))
 
 
+@app.route("/settings/reset-finance", methods=["POST"])
+@require_role("admin")
+def reset_finance():
+    """Danger zone: wipe all money records. Needs the word RESET typed in."""
+    if (request.form.get("confirm") or "").strip().upper() != "RESET":
+        return redirect(url_for("settings_page", reset="typo") + "#danger")
+    con = db.get_db()
+    counts = db.reset_finance(con, include_recurring=bool(request.form.get("include_recurring")))
+    con.close()
+    print("[finance] reset by admin:", counts)
+    return redirect(url_for("settings_page", reset="done") + "#danger")
+
+
 @app.route("/subscriptions/<int:sid>/delete", methods=["POST"])
 @require_role("admin")
 def subscription_delete(sid):
