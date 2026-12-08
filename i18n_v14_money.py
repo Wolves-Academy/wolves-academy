@@ -2,6 +2,14 @@
 """v14 strings: finance, payments, insights, settings. Arabic in Jordanian dialect."""
 
 EN = {
+    "gm_members": "Players in this group",
+    "gm_remove": "Remove",
+    "gm_remove_q": "Take {n} out of this group? The player and their payments stay.",
+    "gm_removed": "{n} removed from the group",
+    "gm_moved_to": "now in {g}",
+    "gm_no_group": "now without a group (set one on their card)",
+    "gm_extra_days": "Extra days",
+    "gm_empty": "No players in this group.",
     "remove_player_btn": "Remove",
     "del_player_q": "Delete {n} and all their records (payments, attendance)? This cannot be undone.",
     "del_player_hint": "Added by mistake? Removes them with {p} payments and {a} attendance marks.",
@@ -56,6 +64,14 @@ EN = {
 }
 
 AR = {
+    "gm_members": "اللاعبين بهالمجموعة",
+    "gm_remove": "شيل",
+    "gm_remove_q": "بدك تشيل {n} من هالمجموعة؟ اللاعب ودفعاته بضلوا.",
+    "gm_removed": "انشال {n} من المجموعة",
+    "gm_moved_to": "صار بـ {g}",
+    "gm_no_group": "صار بلا مجموعة (حدّدها من بطاقته)",
+    "gm_extra_days": "أيام إضافية",
+    "gm_empty": "ما في لاعبين بهالمجموعة.",
     "remove_player_btn": "حذف",
     "del_player_q": "بدك تحذف {n} وكل سجلاته (الدفعات والحضور)؟ ما في رجعة.",
     "del_player_hint": "انضاف بالغلط؟ بينحذف مع {p} دفعات و{a} علامات حضور.",

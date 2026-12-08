@@ -55,7 +55,7 @@
   <section class="sheet">
     <div class="rows">
       {% for g in groups %}
-      <details {% if group_error == g.id %}open{% endif %}>
+      <details data-gid="{{ g.id }}" {% if group_error == g.id %}open{% endif %}>
         <summary class="row">
           <div class="flex-1 min-w-0">
             <div class="font-bold truncate">{{ g.name_ar if lang == 'ar' else g.name_en }}
@@ -65,12 +65,18 @@
           <span class="end">
             {% if g.wa_link %}<a href="{{ g.wa_link }}" target="_blank" rel="noopener" class="btn btn-wa btn-sm btn-icon" onclick="event.stopPropagation()"
                title="{{ t('w_grp_wa_open') }}" aria-label="{{ t('w_grp_wa_open') }}">{{ icon('whatsapp','w-4 h-4') }}</a>{% endif %}
-            <a href="/players?group={{ g.id }}" class="da-tab" onclick="event.stopPropagation()">{{ t('players_in_group', n=g.player_count) }}</a>
+            <a href="/players?group={{ g.id }}" class="da-tab" data-count="{{ g.player_count }}" onclick="event.stopPropagation()">{{ t('players_in_group', n=g.player_count) }}</a>
             <span class="text-faint">{{ icon('edit','w-3.5 h-3.5') }}</span>
           </span>
         </summary>
         <div class="px-4 pb-4 pt-1 grid gap-3">
           {% if group_error == g.id %}<div class="tag tag-bad !whitespace-normal !leading-snug !py-2">{{ t('group_has_players', n=g.player_count) }}</div>{% endif %}
+          <!-- members: loaded when the group is opened -->
+          <div class="sheet" style="background:rgb(var(--sheet-2))">
+            <div class="sheet-hd"><h3 class="h-sec">{{ t('gm_members') }}</h3><span class="meta num gm-n"></span></div>
+            <div class="px-3 pt-2"><input type="search" class="inp inp-sm gm-q" placeholder="{{ t('search_player') }}" autocomplete="off"></div>
+            <div class="rows gm-list max-h-[50vh] overflow-y-auto"><div class="empty">…</div></div>
+          </div>
           <form method="post" action="/groups/save" class="grid gap-3">
             <input type="hidden" name="id" value="{{ g.id }}"><input type="hidden" name="back" value="/groups">
             {{ group_fields(g) }}
@@ -101,4 +107,60 @@
     </form>
   </div>
 </div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const GM = { removeQ: {{ t('gm_remove_q')|tojson }}, removed: {{ t('gm_removed')|tojson }}, movedTo: {{ t('gm_moved_to')|tojson }},
+             noGroup: {{ t('gm_no_group')|tojson }}, extra: {{ t('gm_extra_days')|tojson }}, empty: {{ t('gm_empty')|tojson }},
+             remove: {{ t('gm_remove')|tojson }}, err: {{ t('save_error')|tojson }}, pending: {{ t('new_badge')|tojson }},
+             frozen: {{ t('frozen')|tojson }}, count: {{ t('players_in_group')|tojson }} };
+function gmRender(box, gid){
+  const list = box.querySelector('.gm-list'), q = (box.querySelector('.gm-q').value || '').trim().toLowerCase();
+  const ms = (box._members || []).filter(m => !q || m.name.toLowerCase().includes(q));
+  box.querySelector('.gm-n').textContent = (box._members || []).length;
+  list.innerHTML = ms.length ? '' : `<div class="empty">${_esc(GM.empty)}</div>`;
+  ms.forEach(m => {
+    const row = document.createElement('div');
+    row.className = 'row'; row.style.minHeight = '46px';
+    row.innerHTML = `<a href="/players/${m.id}" class="flex-1 min-w-0 font-semibold truncate hover:text-accent">${_esc(m.name)}</a>
+      <span class="end">${m.main ? '' : `<span class="tag tag-mute">${_esc(GM.extra)}</span>`}
+        ${m.status === 'pending' ? `<span class="tag tag-warn">${_esc(GM.pending)}</span>` : ''}
+        ${m.status === 'frozen' ? `<span class="tag tag-acc">${_esc(GM.frozen)}</span>` : ''}
+        <button type="button" class="btn btn-danger btn-xs">${_esc(GM.remove)}</button></span>`;
+    row.querySelector('button').addEventListener('click', e => gmRemove(box, gid, m, e.currentTarget));
+    list.appendChild(row);
+  });
+}
+async function gmLoad(box, gid){
+  try {
+    const r = await fetch(`/api/groups/${gid}/members`);
+    box._members = r.ok ? (await r.json()).members : [];
+  } catch (e) { box._members = []; }
+  gmRender(box, gid);
+}
+async function gmRemove(box, gid, m, btn){
+  if (!confirm(GM.removeQ.replace('{n}', m.name))) return;
+  btn.disabled = true;
+  try {
+    const r = await fetch(`/api/groups/${gid}/remove`, {method:'POST', headers:{'Content-Type':'application/json'},
+                                                      body: JSON.stringify({player_id: m.id})});
+    if (!r.ok) throw new Error(r.status);
+    const d = await r.json();
+    box._members = box._members.filter(x => x.id !== m.id);
+    gmRender(box, gid);
+    // keep the "N players" chip in step (it counts main members)
+    const chip = box.querySelector('summary [data-count]');
+    if (chip && m.main) { const n = Math.max(0, (+chip.dataset.count) - 1); chip.dataset.count = n; chip.textContent = GM.count.replace('{n}', n); }
+    toast(GM.removed.replace('{n}', m.name) + (m.main ? ' · ' + (d.now_in ? GM.movedTo.replace('{g}', d.now_in) : GM.noGroup) : ''));
+  } catch (e) { btn.disabled = false; toast(GM.err); }
+}
+document.querySelectorAll('details[data-gid]').forEach(box => {
+  const gid = +box.dataset.gid;
+  box.addEventListener('toggle', () => { if (box.open && !box._members) gmLoad(box, gid); });
+  box.querySelector('.gm-q').addEventListener('input', () => gmRender(box, gid));
+  if (box.open) gmLoad(box, gid);
+});
+</script>
+
 {% endblock %}

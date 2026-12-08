@@ -1522,6 +1522,45 @@ def groups_delete(gid):
     return redirect(back)
 
 
+@app.route("/api/groups/<int:gid>/members")
+@require_role("admin")
+def api_group_members(gid):
+    """Who is in a group: main members and players who join it on extra days."""
+    con = db.get_db()
+    rows = con.execute("SELECT id, full_name, group_id, slots, status FROM players "
+                       "WHERE status IN ('active','frozen','pending') ORDER BY full_name").fetchall()
+    con.close()
+    out = [{"id": p["id"], "name": p["full_name"], "main": p["group_id"] == gid, "status": p["status"]}
+           for p in rows if gid in db.player_group_ids(p)]
+    return jsonify({"members": out})
+
+
+@app.route("/api/groups/<int:gid>/remove", methods=["POST"])
+@require_role("admin")
+def api_group_remove(gid):
+    """Take a player out of a group they were put in by mistake. The player stays:
+    an extra group just goes; for the main group, another group they train with
+    takes over, else they're left without a group (shown under 'no group')."""
+    pid = int((request.get_json(silent=True) or {}).get("player_id") or 0)
+    con = db.get_db()
+    p = con.execute("SELECT * FROM players WHERE id=?", (pid,)).fetchone()
+    if not p or gid not in db.player_group_ids(p):
+        con.close()
+        return jsonify({"error": "not_in_group"}), 404
+    rest = [t for t in db.player_tokens(p) if t.split(":")[0] != str(gid)]
+    main = p["group_id"]
+    if main == gid:
+        others = [int(t.split(":")[0]) for t in rest if t.split(":")[0].isdigit()]
+        main = others[0] if others else None
+    slots = db.tokens_to_store(main, rest) if main else ""
+    con.execute("UPDATE players SET group_id=?, slots=? WHERE id=?", (main, slots, pid))
+    con.commit()
+    g = con.execute("SELECT name_en, name_ar FROM groups WHERE id=?", (main,)).fetchone() if main else None
+    con.close()
+    return jsonify({"ok": True, "name": p["full_name"],
+                    "now_in": (g["name_ar"] if current_lang() == "ar" else g["name_en"]) if g else None})
+
+
 @app.route("/groups")
 @require_role("admin")
 def groups_page():
