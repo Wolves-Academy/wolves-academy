@@ -1088,6 +1088,30 @@ def delete_subscription(con, sub_id, drop_payments=True):
         refresh_unpaid(con, sub["player_id"])
 
 
+def reset_finance(con, include_recurring=False):
+    """Wipe all money records (test data / fresh start): payments, subscriptions,
+    salary payouts and expenses. Players, groups, coaches and attendance stay.
+    Recurring monthly costs (rent...) are kept unless include_recurring."""
+    counts = {}
+    for table in ("payments", "subscriptions", "salary_payouts"):
+        counts[table] = con.execute(f"SELECT COUNT(*) n FROM {table}").fetchone()["n"]
+    exp_where = "" if include_recurring else " WHERE COALESCE(recurring,0)=0"
+    counts["expenses"] = con.execute("SELECT COUNT(*) n FROM expenses" + exp_where).fetchone()["n"]
+    con.execute("DELETE FROM payments")
+    con.execute("DELETE FROM subscriptions")
+    con.execute("DELETE FROM salary_payouts")
+    con.execute("DELETE FROM expenses" + exp_where)
+    # no package covers any session any more: every 'present' mark is unpaid
+    # (except free trials); frozen players get the exact per-player check
+    con.execute("UPDATE attendance SET deducted=0, unpaid=CASE WHEN status='present' "
+                "AND COALESCE(trial,0)=0 THEN 1 ELSE 0 END")
+    con.commit()
+    for r in con.execute("SELECT DISTINCT player_id FROM player_freezes").fetchall():
+        refresh_unpaid(con, r["player_id"])
+    con.commit()
+    return counts
+
+
 def delete_player(con, player_id):
     """Permanently remove a player and everything linked to them."""
     con.execute("DELETE FROM attendance WHERE player_id=?", (player_id,))

@@ -787,19 +787,7 @@ def player_card(pid):
     trial_date = trial_row["session_date"] if trial_row else None
     msg = render_template_msg(st["template_renewal"], p["full_name"], info["left"], st["monthly_price"])
     wa = wa_link(p["guardian_phone"] or p["parent2_phone"] or p["phone"], msg)
-    # early-renewal option: day after previous expiry
-    # renewal start suggestion: the day after the current package ends (early
-    # renewal), else the day after the last package ended if it lapsed within
-    # ~5 weeks (forgot to renew), else today
-    prev_expiry = None
-    suggested_start = date.today().isoformat()
-    if info["sub"] and info["sub"].get("expiry_date"):
-        nxt = (date.fromisoformat(info["sub"]["expiry_date"]) + timedelta(days=1)).isoformat()
-        if info["sub"]["expiry_date"] >= date.today().isoformat():
-            prev_expiry = nxt
-            suggested_start = nxt
-        elif (date.today() - date.fromisoformat(nxt)).days <= 35:
-            suggested_start = nxt
+    prev_expiry, suggested_start = _renewal_start(info)
     schedule = _schedule_lines(con, p)
     con.close()
     return render_template("player_card.html", p=p, info=info, subs=subs, pays=pays, att=att,
@@ -831,6 +819,39 @@ def _schedule_lines(con, p):
     for name, lbl in out:   # "3:Sunday,3:Tuesday" -> one line per group
         merged.setdefault(name, []).append(lbl)
     return [f"{n}: {' · '.join(v)}" for n, v in merged.items()]
+
+
+def _renewal_start(info):
+    """Renewal start suggestion: the day after the current package ends (early
+    renewal), else the day after the last package ended if it lapsed within
+    ~5 weeks (forgot to renew), else today. Returns (prev_expiry, start)."""
+    prev_expiry = None
+    suggested_start = date.today().isoformat()
+    if info["sub"] and info["sub"].get("expiry_date"):
+        nxt = (date.fromisoformat(info["sub"]["expiry_date"]) + timedelta(days=1)).isoformat()
+        if info["sub"]["expiry_date"] >= date.today().isoformat():
+            prev_expiry = nxt
+            suggested_start = nxt
+        elif (date.today() - date.fromisoformat(nxt)).days <= 35:
+            suggested_start = nxt
+    return prev_expiry, suggested_start
+
+
+@app.route("/api/players/<int:pid>/renew-info")
+@require_role("admin")
+def api_renew_info(pid):
+    """What the quick-renew sheet on the attendance page needs for one player."""
+    con = db.get_db()
+    p = con.execute("SELECT * FROM players WHERE id=?", (pid,)).fetchone()
+    if not p:
+        con.close()
+        return jsonify({"error": "not_found"}), 404
+    info = player_sub_info(con, p)
+    _, start = _renewal_start(info)
+    balance = db.player_balance(con, pid)
+    con.close()
+    return jsonify({"id": pid, "name": p["full_name"], "suggested_start": start,
+                    "left": info["left"], "active": info["active"], "balance": balance})
 
 
 @app.route("/api/players/<int:pid>/renew", methods=["POST"])
@@ -967,6 +988,21 @@ def player_delete(pid):
     return redirect(url_for("players_page"))
 
 
+@app.route("/api/players/<int:pid>/delete", methods=["POST"])
+@require_role("admin")
+def api_player_delete(pid):
+    """Remove a player added by mistake, straight from the attendance sheet."""
+    con = db.get_db()
+    p = con.execute("SELECT full_name FROM players WHERE id=?", (pid,)).fetchone()
+    if not p:
+        con.close()
+        return jsonify({"error": "not_found"}), 404
+    db.delete_player(con, pid)
+    con.close()
+    print("[players] deleted by admin:", pid)
+    return jsonify({"ok": True, "name": p["full_name"]})
+
+
 @app.route("/subscriptions/<int:sid>/edit", methods=["POST"])
 @require_role("admin")
 def subscription_edit(sid):
@@ -1019,6 +1055,19 @@ def payment_delete(pay_id):
     return redirect(request.form.get("back") or (url_for("player_card", pid=pid) if pid else url_for("payments_page")))
 
 
+@app.route("/settings/reset-finance", methods=["POST"])
+@require_role("admin")
+def reset_finance():
+    """Danger zone: wipe all money records. Needs the word RESET typed in."""
+    if (request.form.get("confirm_word") or "").strip().upper() != "RESET":
+        return redirect(url_for("settings_page", reset="typo") + "#danger")
+    con = db.get_db()
+    counts = db.reset_finance(con, include_recurring=bool(request.form.get("include_recurring")))
+    con.close()
+    print("[finance] reset by admin:", counts)
+    return redirect(url_for("settings_page", reset="done") + "#danger")
+
+
 @app.route("/subscriptions/<int:sid>/delete", methods=["POST"])
 @require_role("admin")
 def subscription_delete(sid):
@@ -1049,7 +1098,8 @@ def attendance_page():
     gdays = {g["id"]: db.group_days(g) for g in groups}
     glabel = {g["id"]: db.slots_label(db.group_slots(g), current_lang()) or g["time_slot"] for g in groups}
     return render_template("attendance.html", groups=groups, default_date=default_date, gdays=gdays, glabel=glabel,
-                           today=default_date, schedule=schedule, closed=closed, closed_groups=closed_groups)
+                           today=default_date, schedule=schedule, closed=closed, closed_groups=closed_groups,
+                           settings=st, real_today=date.today().isoformat())
 
 
 def _roster(con, gid, sdate, statuses=("active", "frozen", "pending")):
@@ -1072,8 +1122,11 @@ def _group_trains(g, sdate, st):
 def _tile(con, p, st, m=None):
     """One player tile on the attendance sheet."""
     info = player_sub_info(con, p, st)
+    # early renewal already recorded: a newer package waits after the current one
+    cur_start = (info["sub"] or {}).get("start_date") if info["active"] else None
+    queued = bool(cur_start) and any(s["start_date"] > cur_start for s in db._player_subs(con, p["id"]))
     return {
-        "id": p["id"], "name": p["full_name"],
+        "id": p["id"], "name": p["full_name"], "queued": queued,
         "status": m["status"] if m else "none",
         "left": info["left"], "paid": info["active"],
         "total": (info["sub"] or {}).get("sessions_total") or 0 if info["active"] else 0,
@@ -1467,6 +1520,45 @@ def groups_delete(gid):
     con.commit()
     con.close()
     return redirect(back)
+
+
+@app.route("/api/groups/<int:gid>/members")
+@require_role("admin")
+def api_group_members(gid):
+    """Who is in a group: main members and players who join it on extra days."""
+    con = db.get_db()
+    rows = con.execute("SELECT id, full_name, group_id, slots, status FROM players "
+                       "WHERE status IN ('active','frozen','pending') ORDER BY full_name").fetchall()
+    con.close()
+    out = [{"id": p["id"], "name": p["full_name"], "main": p["group_id"] == gid, "status": p["status"]}
+           for p in rows if gid in db.player_group_ids(p)]
+    return jsonify({"members": out})
+
+
+@app.route("/api/groups/<int:gid>/remove", methods=["POST"])
+@require_role("admin")
+def api_group_remove(gid):
+    """Take a player out of a group they were put in by mistake. The player stays:
+    an extra group just goes; for the main group, another group they train with
+    takes over, else they're left without a group (shown under 'no group')."""
+    pid = int((request.get_json(silent=True) or {}).get("player_id") or 0)
+    con = db.get_db()
+    p = con.execute("SELECT * FROM players WHERE id=?", (pid,)).fetchone()
+    if not p or gid not in db.player_group_ids(p):
+        con.close()
+        return jsonify({"error": "not_in_group"}), 404
+    rest = [t for t in db.player_tokens(p) if t.split(":")[0] != str(gid)]
+    main = p["group_id"]
+    if main == gid:
+        others = [int(t.split(":")[0]) for t in rest if t.split(":")[0].isdigit()]
+        main = others[0] if others else None
+    slots = db.tokens_to_store(main, rest) if main else ""
+    con.execute("UPDATE players SET group_id=?, slots=? WHERE id=?", (main, slots, pid))
+    con.commit()
+    g = con.execute("SELECT name_en, name_ar FROM groups WHERE id=?", (main,)).fetchone() if main else None
+    con.close()
+    return jsonify({"ok": True, "name": p["full_name"],
+                    "now_in": (g["name_ar"] if current_lang() == "ar" else g["name_en"]) if g else None})
 
 
 @app.route("/groups")

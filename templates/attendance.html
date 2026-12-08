@@ -30,6 +30,22 @@
   .addtile { min-height:84px; border:1px dashed rgb(var(--rule-strong)); border-radius:4px; color:rgb(var(--acc-text));
              display:flex; flex-direction:column; align-items:center; justify-content:center; gap:6px; font-weight:700; font-size:13px; }
   .addtile:hover { border-color:rgb(var(--acc)); background:rgb(var(--sheet)); }
+  /* quick renew (admin): a bar joined under the tile, its own button so it never marks attendance */
+  .pcell { display:flex; flex-direction:column; }
+  .pcell > .ptile { flex:1; }
+  .pcell.has-renew > .ptile { border-bottom-left-radius:0; border-bottom-right-radius:0; }
+  .renew-bar { display:flex; align-items:center; justify-content:center; gap:6px; min-height:36px; margin-top:-1px;
+               border:1px solid rgb(var(--acc) / .55); border-radius:0 0 4px 4px; background:rgb(var(--acc) / .08);
+               color:rgb(var(--acc-text)); font-weight:800; font-size:13px; touch-action:manipulation; }
+  .renew-bar:active { background:rgb(var(--acc) / .18); }
+  .pacts { display:flex; }
+  .pacts > .renew-bar { flex:1; min-width:0; }
+  .pacts > .renew-bar + .renew-bar { margin-inline-start:-1px; }
+  .pacts > .renew-bar:first-child:not(:last-child) { border-end-end-radius:0; }
+  .pacts > .renew-bar:last-child:not(:first-child) { border-end-start-radius:0; }
+  .renew-bar.is-del { border-color:rgb(var(--bad) / .5); background:rgb(var(--bad) / .06); color:rgb(var(--bad)); }
+  .renew-bar.is-del:active { background:rgb(var(--bad) / .16); }
+  .renew-bar.is-done { border-color:rgb(var(--ok, 22 163 74) / .5); background:rgb(var(--ok, 22 163 74) / .08); color:rgb(var(--ok, 22 163 74)); }
   .coach-tg.on { background:rgb(var(--ink)); border-color:rgb(var(--ink)); color:rgb(var(--sheet)); }
 </style>
 {% endblock %}
@@ -197,6 +213,52 @@
     </div>
   </div>
 </div>
+
+<!-- quick renew from the sheet: same fields and same /renew call as the player card -->
+<div id="renewSheet" class="ovl" role="dialog" aria-modal="true" aria-labelledby="renewTitle">
+  <div class="panel">
+    <div class="panel-hd"><div class="min-w-0"><h3 id="renewTitle">{{ t('renew_title') }}</h3>
+        <div id="rName" class="sub truncate"></div></div>
+      <button onclick="closeSheet('renewSheet')" class="btn btn-line btn-sm btn-icon ms-auto" aria-label="{{ t('close') }}">{{ icon('x','w-4 h-4') }}</button></div>
+    <div class="panel-bd grid gap-4">
+      {% if settings.bundles %}
+      <div class="chips" role="group" aria-label="{{ t('bundle') }}">
+        {% for b in settings.bundles %}
+        <button type="button" class="da-tab bundle-opt {{ 'on' if loop.first }}" data-price="{{ b.price }}" data-sessions="{{ b.sessions }}">
+          {{ b.name_ar if lang == 'ar' else b.name_en }}<span class="n num">{{ b.sessions }} · {{ b.price }} JD</span></button>
+        {% endfor %}
+      </div>
+      {% endif %}
+      {% set d_price = settings.bundles[0].price if settings.bundles else settings.monthly_price %}
+      {% set d_sessions = settings.bundles[0].sessions if settings.bundles else settings.sessions_per_month %}
+      <div class="grid grid-cols-3 gap-3">
+        <label class="field"><span class="label">{{ t('p_price') }}</span>
+          <input id="rPrice" type="number" step="0.5" min="0" class="inp num" value="{{ d_price }}" data-def="{{ d_price }}"></label>
+        <label class="field"><span class="label">{{ t('p_paid_now') }}</span>
+          <input id="rPaid" type="number" step="0.5" min="0" class="inp num" value="{{ d_price }}"></label>
+        <label class="field"><span class="label">{{ t('sessions_count') }}</span>
+          <input id="rSessions" type="number" min="1" class="inp num" value="{{ d_sessions }}" data-def="{{ d_sessions }}"></label>
+      </div>
+      <div class="grid grid-cols-2 gap-3">
+        <label class="field"><span class="label">{{ t('p_start_date') }}</span>
+          <input id="rStart" type="date" class="inp num"></label>
+        <label class="field"><span class="label">{{ t('p_pay_date') }}</span>
+          <input id="rPayDate" type="date" class="inp num" value="{{ real_today }}" max="{{ real_today }}"></label>
+      </div>
+      <label class="field"><span class="label">{{ t('method') }}</span>
+        <select id="rMethod" class="inp"><option value="cash">{{ t('cash') }}</option><option value="cliq">{{ t('cliq') }}</option><option value="other">{{ t('other') }}</option></select></label>
+      <div class="sheet px-3 py-2.5 text-[13.5px] grid gap-1" style="background:rgb(var(--sheet-2))">
+        <div id="rPreview" class="num font-semibold"></div>
+        <div id="rBack" class="text-warn hidden">{{ t('p_backdated') }}</div>
+        <div id="rOwe" class="text-warn"></div>
+      </div>
+      <div class="flex gap-2">
+        <button id="rGo" onclick="renew()" class="btn btn-ink flex-1">{{ t('confirm_received') }}</button>
+        <button onclick="closeSheet('renewSheet')" class="btn btn-line">{{ t('cancel') }}</button>
+      </div>
+    </div>
+  </div>
+</div>
 {% endif %}
 {% endblock %}
 
@@ -217,8 +279,13 @@ const I18N = {
   markedOf: {{ t('marked_of')|tojson }}, closedDay: {{ t('c_closed_day')|tojson }}, frozenN: {{ t('c_frozen_n')|tojson }},
   frozenToast: {{ t('c_frozen_toast')|tojson }}, unpaid: {{ t('c_unpaid')|tojson }}, coachFail: {{ t('save_error')|tojson }},
   trial: {{ t('trial_tag')|tojson }}, trialFree: {{ t('trial_available')|tojson }}, onSheet: {{ t('w_on_sheet')|tojson }},
-  noMatch: {{ t('no_results')|tojson }}
+  noMatch: {{ t('no_results')|tojson }},
+  renew: {{ t('renew')|tojson }}, renewed: {{ t('renewed_ok')|tojson }}, saved: {{ t('p_saved')|tojson }},
+  preview: {{ t('p_preview')|tojson }}, owe: {{ t('p_will_owe')|tojson }}, queued: {{ t('renew_queued')|tojson }},
+  remove: {{ t('remove_player_btn')|tojson }}, removeQ: {{ t('del_player_q')|tojson }}, removed: {{ t('player_removed')|tojson }}
 };
+const IS_ADMIN = {{ (role == 'admin')|tojson }};
+const REAL_TODAY = {{ real_today|tojson }};
 const SVG = {
   present: '<svg class="w-[18px] h-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>',
   absent:  '<svg class="w-[18px] h-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>',
@@ -322,7 +389,35 @@ function render(){
     card.addEventListener('mouseup', e => { if (e.button===0) end(e); });
     card.addEventListener('keydown', e => { if (e.key==='Enter' || e.key===' ') { e.preventDefault(); mark(p, NEXT[p.status]); } });
     card.addEventListener('contextmenu', e => e.preventDefault());
-    grid.appendChild(card);
+    const cell = document.createElement('div');
+    cell.className = 'pcell';
+    cell.appendChild(card);
+    const acts = document.createElement('div');
+    acts.className = 'pacts';
+    // admin quick renew: no package, or 2 sessions or fewer left (not on a free-trial tile)
+    if (IS_ADMIN && p.queued && p.left <= 2) {
+      // already renewed ahead: say so, so nobody charges twice
+      const q = document.createElement('div');
+      q.className = 'renew-bar is-done';
+      q.innerHTML = `<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg><span>${_esc(I18N.queued)}</span>`;
+      acts.appendChild(q);
+    } else if (IS_ADMIN && !p.trial && (!p.paid || p.left <= 2)) {
+      const rb = document.createElement('button');
+      rb.type = 'button'; rb.className = 'renew-bar';
+      rb.innerHTML = `<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg><span>${_esc(I18N.renew)}</span>`;
+      rb.addEventListener('click', e => { e.stopPropagation(); openRenew(p); });
+      acts.appendChild(rb);
+    }
+    // just added by mistake ("New" tile): remove the player again
+    if (IS_ADMIN && p.pending) {
+      const del = document.createElement('button');
+      del.type = 'button'; del.className = 'renew-bar is-del';
+      del.innerHTML = `<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg><span>${_esc(I18N.remove)}</span>`;
+      del.addEventListener('click', e => { e.stopPropagation(); removePlayer(p, del); });
+      acts.appendChild(del);
+    }
+    if (acts.children.length) { cell.classList.add('has-renew'); cell.appendChild(acts); }
+    grid.appendChild(cell);
   });
   const add = document.createElement('button');
   add.type = 'button'; add.className = 'addtile';
@@ -482,6 +577,85 @@ function filterGroups(q){
   q = (q||'').trim().toLowerCase();
   document.querySelectorAll('#groupChips .da-tab').forEach(c => { c.style.display = (!q || (c.dataset.name||'').includes(q)) ? '' : 'none'; });
 }
+// ---- quick renew (admin) ----
+let rPid = null, pv = null, paidTouched = false;
+const $r = id => document.getElementById(id);
+const fmtD = iso => new Date(iso + 'T12:00:00').toLocaleDateString(LOCALE, {day:'numeric', month:'short'});
+async function openRenew(p){
+  if (!IS_ADMIN) return;
+  rPid = p.id;
+  $r('rName').textContent = p.name;
+  // reset to the first bundle each time
+  const first = document.querySelector('#renewSheet .bundle-opt');
+  if (first) first.click();
+  else { $r('rPrice').value = $r('rPrice').dataset.def; $r('rPaid').value = $r('rPrice').dataset.def; $r('rSessions').value = $r('rSessions').dataset.def; }
+  paidTouched = false;
+  $r('rStart').value = REAL_TODAY; $r('rPayDate').value = REAL_TODAY; $r('rMethod').value = 'cash';
+  $r('rGo').disabled = false;
+  openSheet('renewSheet');
+  try {
+    const r = await fetch(`/api/players/${p.id}/renew-info`);
+    if (r.ok) { const d = await r.json(); if (rPid === p.id) $r('rStart').value = d.suggested_start; }
+  } catch (e) {}
+  rPreview(); rOwe();
+}
+function rPreview(){
+  clearTimeout(pv);
+  pv = setTimeout(async () => {
+    const n = parseInt($r('rSessions').value) || 0, s = $r('rStart').value;
+    $r('rBack').classList.toggle('hidden', !(s && s < REAL_TODAY));
+    if (!n || !s || !rPid) { $r('rPreview').textContent = ''; return; }
+    try {
+      const d = await (await fetch(`/api/sub-preview?start=${s}&sessions=${n}&pid=${rPid}`)).json();
+      $r('rPreview').textContent = d.first ? I18N.preview.replace('{n}', d.count).replace('{a}', fmtD(d.first)).replace('{b}', fmtD(d.end)) : '';
+    } catch (e) {}
+  }, 150);
+}
+function rOwe(){
+  const left = (parseFloat($r('rPrice').value) || 0) - (parseFloat($r('rPaid').value) || 0);
+  $r('rOwe').textContent = left > 0 ? I18N.owe.replace('{n}', Math.round(left * 100) / 100) : '';
+}
+if (IS_ADMIN && $r('renewSheet')) {
+  document.querySelectorAll('#renewSheet .bundle-opt').forEach(b => b.addEventListener('click', () => {
+    document.querySelectorAll('#renewSheet .bundle-opt').forEach(x => x.classList.toggle('on', x === b));
+    $r('rPrice').value = b.dataset.price; $r('rPaid').value = b.dataset.price; $r('rSessions').value = b.dataset.sessions;
+    paidTouched = false; rPreview(); rOwe();
+  }));
+  $r('rPaid').addEventListener('input', () => { paidTouched = true; rOwe(); });
+  $r('rPrice').addEventListener('input', () => { if (!paidTouched) $r('rPaid').value = $r('rPrice').value; rOwe(); });
+  ['rSessions', 'rStart'].forEach(id => $r(id).addEventListener('input', rPreview));
+}
+async function renew(){
+  if (!rPid) return;
+  const price = parseFloat($r('rPrice').value), paid = parseFloat($r('rPaid').value);
+  $r('rGo').disabled = true;
+  try {
+    const r = await fetch(`/api/players/${rPid}/renew`, { method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({ price: isNaN(price) ? null : price, amount: isNaN(paid) ? 0 : paid,
+        sessions_total: parseInt($r('rSessions').value) || null, method: $r('rMethod').value,
+        start_date: $r('rStart').value, pay_date: $r('rPayDate').value }) });
+    if (!r.ok) throw new Error(r.status);
+    const d = await r.json();
+    closeSheet('renewSheet');
+    toast(d.receipt_no ? I18N.renewed + d.receipt_no : I18N.saved);
+    rPid = null;
+    load();   // fresh numbers on every tile; marks already made stay as they are
+  } catch (e) { toast(I18N.saveError); $r('rGo').disabled = false; }
+}
+
+async function removePlayer(p, btn){
+  if (!IS_ADMIN) return;
+  if (!confirm(I18N.removeQ.replace('{n}', p.name))) return;
+  btn.disabled = true;
+  try {
+    const r = await fetch(`/api/players/${p.id}/delete`, {method:'POST'});
+    if (!r.ok) throw new Error(r.status);
+    players = players.filter(x => x.id !== p.id);
+    render();
+    toast(I18N.removed.replace('{n}', p.name));
+  } catch (e) { btn.disabled = false; toast(I18N.saveError); }
+}
+
 refreshDateUI(); loadCoaches();
 {% if role == 'coach' %}fetch('/api/coach/me').then(r => r.json()).then(d => { if (d.checked_in) showCheckedIn(d.check_in); });{% endif %}
 // deep link: /attendance?group=<id> opens that group directly

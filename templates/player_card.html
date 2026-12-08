@@ -149,7 +149,7 @@
             </form>
             <div class="flex items-center justify-between mt-3">
               <a class="text-accent text-[13px] font-bold num" href="/receipt/{{ pay.id }}">{{ pay.receipt_no }}</a>
-              <form method="post" action="/payments/{{ pay.id }}/delete" onsubmit="return confirm({{ t('confirm_delete_payment')|tojson }})">
+              <form method="post" action="/payments/{{ pay.id }}/delete" onsubmit='return confirm({{ t('confirm_delete_payment')|tojson }})'>
                 <button class="btn btn-danger btn-xs">{{ t('delete_payment') }}</button>
               </form>
             </div>
@@ -181,7 +181,7 @@
               <div class="col-span-3 sub">{{ t('sub_expiry_auto', d=s.expiry_date) }}</div>
               <button class="btn btn-ink btn-sm col-span-3">{{ t('save') }}</button>
             </form>
-            <form method="post" action="/subscriptions/{{ s.id }}/delete" class="mt-3 text-end" onsubmit="return confirm({{ t('confirm_delete_sub')|tojson }})">
+            <form method="post" action="/subscriptions/{{ s.id }}/delete" class="mt-3 text-end" onsubmit='return confirm({{ t('confirm_delete_sub')|tojson }})'>
               <input type="hidden" name="drop_payments" value="1">
               <button class="btn btn-danger btn-xs">{{ t('delete_sub') }}</button>
             </form>
@@ -223,13 +223,27 @@
             {% if f.start_date > today %}<span class="tag tag-warn">{{ t('w_freeze_planned') }}</span>
             {% elif f.end_date and f.end_date <= today %}<span class="tag tag-mute">{{ t('p_freeze_ended') }}</span>
             {% else %}<span class="tag tag-acc">{{ t('p_freeze_ongoing') }}</span>{% endif %}
-            <form method="post" action="/freezes/{{ f.id }}/delete" onsubmit="return confirm({{ t('w_freeze_del_q')|tojson }})">
+            <form method="post" action="/freezes/{{ f.id }}/delete" onsubmit='return confirm({{ t('w_freeze_del_q')|tojson }})'>
               <button class="btn btn-quiet btn-xs btn-icon" aria-label="{{ t('delete') }}">{{ icon('x','w-3.5 h-3.5') }}</button></form>
           </span>
         </div>
         {% else %}<div class="empty">{{ t('p_no_freezes') }}</div>{% endfor %}
       </div>
       <div class="sheet-ft sub">{{ t('p_freeze_hint') }}</div>
+    </section>
+
+    <!-- added by mistake: delete the player and everything linked to them -->
+    <section class="sheet" style="border-color:rgb(var(--bad) / .45)">
+      <div class="px-4 py-3.5 flex items-center gap-3 flex-wrap">
+        <div class="flex-1 min-w-0">
+          <div class="font-bold" style="color:rgb(var(--bad))">{{ t('delete_player') }}</div>
+          <div class="sub">{{ t('del_player_hint', p=pays|length, a=(att_stats.present or 0) + (att_stats.absent or 0) + (att_stats.excused or 0)) }}</div>
+        </div>
+        <form method="post" action="/players/{{ p.id }}/delete"
+              onsubmit='return confirm({{ t('del_player_q', n=p.full_name)|tojson }})'>
+          <button class="btn btn-danger btn-sm">{{ icon('x','w-4 h-4') }}{{ t('delete_player') }}</button>
+        </form>
+      </div>
     </section>
   </div>
 </div>

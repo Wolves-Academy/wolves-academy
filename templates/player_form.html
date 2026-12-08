@@ -155,7 +155,7 @@
   </form>
 
   {% if player %}
-  <form method="post" action="/players/{{ player.id }}/delete" onsubmit="return confirm({{ t('confirm_delete_player')|tojson }})">
+  <form method="post" action="/players/{{ player.id }}/delete" onsubmit='return confirm({{ t('confirm_delete_player')|tojson }})'>
     <button class="btn btn-danger btn-block">{{ t('delete_player') }}</button>
   </form>
   {% endif %}
