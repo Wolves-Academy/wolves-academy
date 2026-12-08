@@ -1482,6 +1482,26 @@ def _wa_group_link(v):
     return v[:300] if re.match(r"^https://(chat\.whatsapp\.com|wa\.me)/[\w/?=&.-]+$", v) else ""
 
 
+@app.route("/api/keepalive")
+def api_keepalive():
+    """Daily ping from the Vercel cron (vercel.json): one tiny query so the free
+    Supabase project never counts as inactive and pauses itself. Reads no data.
+    If CRON_SECRET is set in Vercel, only Vercel's own call is accepted."""
+    secret = os.environ.get("CRON_SECRET")
+    if secret and request.headers.get("Authorization") != f"Bearer {secret}":
+        return jsonify({"error": "auth"}), 401
+    try:
+        con = db.get_db()
+        try:
+            con.execute("SELECT 1").fetchone()
+        finally:
+            con.close()
+    except Exception as e:  # noqa: BLE001 - report, don't crash the cron
+        print("[keepalive] database unreachable:", type(e).__name__)
+        return jsonify({"ok": False}), 503
+    return jsonify({"ok": True, "at": datetime.now().isoformat(timespec="seconds")})
+
+
 @app.route("/groups/save", methods=["POST"])
 @require_role("admin")
 def groups_save():
