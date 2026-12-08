@@ -988,6 +988,21 @@ def player_delete(pid):
     return redirect(url_for("players_page"))
 
 
+@app.route("/api/players/<int:pid>/delete", methods=["POST"])
+@require_role("admin")
+def api_player_delete(pid):
+    """Remove a player added by mistake, straight from the attendance sheet."""
+    con = db.get_db()
+    p = con.execute("SELECT full_name FROM players WHERE id=?", (pid,)).fetchone()
+    if not p:
+        con.close()
+        return jsonify({"error": "not_found"}), 404
+    db.delete_player(con, pid)
+    con.close()
+    print("[players] deleted by admin:", pid)
+    return jsonify({"ok": True, "name": p["full_name"]})
+
+
 @app.route("/subscriptions/<int:sid>/edit", methods=["POST"])
 @require_role("admin")
 def subscription_edit(sid):
@@ -1044,7 +1059,7 @@ def payment_delete(pay_id):
 @require_role("admin")
 def reset_finance():
     """Danger zone: wipe all money records. Needs the word RESET typed in."""
-    if (request.form.get("confirm") or "").strip().upper() != "RESET":
+    if (request.form.get("confirm_word") or "").strip().upper() != "RESET":
         return redirect(url_for("settings_page", reset="typo") + "#danger")
     con = db.get_db()
     counts = db.reset_finance(con, include_recurring=bool(request.form.get("include_recurring")))

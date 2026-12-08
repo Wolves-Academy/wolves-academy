@@ -78,7 +78,7 @@
               <button class="btn btn-ink btn-sm flex-1">{{ t('save_group') }}</button>
             </div>
           </form>
-          <form method="post" action="/groups/{{ g.id }}/delete" class="text-end" onsubmit="return confirm({{ t('confirm_delete_group')|tojson }})">
+          <form method="post" action="/groups/{{ g.id }}/delete" class="text-end" onsubmit='return confirm({{ t('confirm_delete_group')|tojson }})'>
             <input type="hidden" name="back" value="/groups">
             <button class="btn btn-danger btn-xs">{{ t('delete_group') }}</button>
           </form>

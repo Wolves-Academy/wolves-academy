@@ -2,6 +2,10 @@
 """v14 strings: finance, payments, insights, settings. Arabic in Jordanian dialect."""
 
 EN = {
+    "remove_player_btn": "Remove",
+    "del_player_q": "Delete {n} and all their records (payments, attendance)? This cannot be undone.",
+    "del_player_hint": "Added by mistake? Removes them with {p} payments and {a} attendance marks.",
+    "player_removed": "{n} removed",
     "renew_queued": "Renewed ahead",
     "fin_reset_title": "Reset finance",
     "fin_reset_hint": "Deletes every payment, subscription, salary payout and expense. Players, groups, coaches and attendance stay. Use it to clear test data. This cannot be undone — export to Excel first if you need a copy.",
@@ -52,6 +56,10 @@ EN = {
 }
 
 AR = {
+    "remove_player_btn": "حذف",
+    "del_player_q": "بدك تحذف {n} وكل سجلاته (الدفعات والحضور)؟ ما في رجعة.",
+    "del_player_hint": "انضاف بالغلط؟ بينحذف مع {p} دفعات و{a} علامات حضور.",
+    "player_removed": "انحذف {n}",
     "renew_queued": "تجدّد مسبقاً",
     "fin_reset_title": "تصفير الحسابات",
     "fin_reset_hint": "بيحذف كل الدفعات والاشتراكات والرواتب والمصاريف. اللاعبين والمجموعات والمدربين والحضور بيضلوا. استعمله لمسح بيانات التجربة. ما في رجعة — نزّل نسخة Excel قبل إذا بدك.",

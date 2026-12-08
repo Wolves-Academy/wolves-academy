@@ -178,11 +178,11 @@
       {% if request.args.get('reset') == 'typo' %}<div class="tag" style="color:rgb(var(--bad))">{{ t('fin_reset_typo') }}</div>{% endif %}
       <p class="sub">{{ t('fin_reset_hint') }}</p>
       <form method="post" action="/settings/reset-finance" class="stack"
-            onsubmit="return confirm({{ t('fin_reset_confirm')|tojson }})">
+            onsubmit='return confirm({{ t('fin_reset_confirm')|tojson }})'>
         <label class="flex items-center gap-2 text-[13.5px]">
           <input type="checkbox" name="include_recurring" value="1"> {{ t('fin_reset_recurring') }}</label>
         <label class="field"><span class="label">{{ t('fin_reset_type') }}</span>
-          <input name="confirm" autocomplete="off" placeholder="RESET" class="inp inp-sm" dir="ltr"></label>
+          <input name="confirm_word" autocomplete="off" placeholder="RESET" class="inp inp-sm" dir="ltr"></label>
         <button class="btn btn-danger btn-sm">{{ t('fin_reset_btn') }}</button>
       </form>
     </div>

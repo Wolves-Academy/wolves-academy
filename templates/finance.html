@@ -22,7 +22,7 @@
   <button class="btn btn-ink btn-block">{{ t('save') }}</button>
 </form>
 {% if c %}
-<form method="post" action="/coaches/{{ c.id }}/delete" onsubmit="return confirm({{ t('confirm_delete_coach')|tojson }})" class="mt-3 text-center">
+<form method="post" action="/coaches/{{ c.id }}/delete" onsubmit='return confirm({{ t('confirm_delete_coach')|tojson }})' class="mt-3 text-center">
   <button class="btn btn-danger btn-sm">{{ t('delete') }}</button>
 </form>
 {% endif %}
@@ -202,7 +202,7 @@
         <div class="flex items-center gap-3 px-4 py-1.5 ps-[64px] text-[12.5px] text-dim">
           <span class="num">{{ po.date }}</span><span>{{ t(po.method) if po.method in ['cash','cliq','other'] else po.method }}</span>
           <span class="num ms-auto text-ink font-semibold">{{ money(po.amount) }} JD</span>
-          <form method="post" action="/salary/{{ po.id }}/delete" onsubmit="return confirm({{ t('m_confirm_undo_pay')|tojson }})">
+          <form method="post" action="/salary/{{ po.id }}/delete" onsubmit='return confirm({{ t('m_confirm_undo_pay')|tojson }})'>
             <button class="btn btn-quiet btn-xs">{{ t('m_undo') }}</button></form>
         </div>
         {% endfor %}
@@ -343,7 +343,7 @@
               <form method="post" action="/expenses/{{ e.id }}/stop"><button class="btn btn-line btn-xs">{{ icon('pause','w-3.5 h-3.5') }}{{ t('m_stop') }}</button></form>
               {% endif %}
             {% endif %}
-            <form method="post" action="/expenses/{{ e.id }}/delete" class="ms-auto" onsubmit="return confirm({{ t('confirm_delete_expense')|tojson }})">
+            <form method="post" action="/expenses/{{ e.id }}/delete" class="ms-auto" onsubmit='return confirm({{ t('confirm_delete_expense')|tojson }})'>
               <button class="btn btn-danger btn-xs">{{ t('delete_expense') }}</button></form>
           </div>
         </div>

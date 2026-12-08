@@ -60,7 +60,7 @@
         <label class="field"><span class="label">{{ t('w_login_code') }}</span>
           <div class="flex gap-2">
             <input id="codeInp" name="code" value="{{ c.code or '' }}" inputmode="numeric" pattern="\d{4,8}" placeholder="{{ t('w_code_auto') }}" class="inp num tracking-[.12em]">
-            <button type="button" class="btn btn-line shrink-0" onclick="document.getElementById('codeInp').value='';toast({{ t('w_code_new_hint')|tojson }})">{{ t('w_new_code') }}</button>
+            <button type="button" class="btn btn-line shrink-0" onclick='document.getElementById(&quot;codeInp&quot;).value=&quot;&quot;;toast({{ t('w_code_new_hint')|tojson }})'>{{ t('w_new_code') }}</button>
           </div></label>
         <label class="check"><input type="checkbox" name="active" {% if c.active %}checked{% endif %}> {{ t('coach_active') }}</label>
         <button class="btn btn-ink btn-block">{{ t('save') }}</button>
@@ -95,7 +95,7 @@
           <div class="row" style="min-height:44px">
             <span class="flex-1">{{ dmon(d.session_date, lang) }} <span class="sub num">{{ d.session_date[:4] }}</span></span>
             <span class="sub">{% if d.check_in %}{{ t('w_in_at', t=d.check_in) }}{% else %}{{ t('w_marked_by_admin') }}{% endif %}{% if d.method %} · {{ {'qr': t('w_via_qr'), 'whatsapp': t('w_via_wa'), 'admin': t('w_via_admin'), 'marks': t('w_via_marks')}.get(d.method, '') }}{% endif %}</span>
-            <form method="post" action="/coaches/{{ c.id }}/present" onsubmit="return confirm({{ t('w_remove_day_q')|tojson }})">
+            <form method="post" action="/coaches/{{ c.id }}/present" onsubmit='return confirm({{ t('w_remove_day_q')|tojson }})'>
               <input type="hidden" name="date" value="{{ d.session_date }}"><input type="hidden" name="back" value="/coaches/{{ c.id }}">
               <button class="btn btn-quiet btn-xs btn-icon" aria-label="{{ t('delete') }}">{{ icon('x','w-3.5 h-3.5') }}</button></form>
           </div>

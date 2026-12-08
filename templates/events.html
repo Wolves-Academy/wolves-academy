@@ -57,7 +57,7 @@
   {% if role == 'admin' %}
   <div class="sheet-bd border-t border-edge2">
     {{ event_form(e) }}
-    <form method="post" action="/events/{{ e.id }}/delete" class="text-center mt-3" onsubmit="return confirm({{ t('e_confirm_delete')|tojson }})">
+    <form method="post" action="/events/{{ e.id }}/delete" class="text-center mt-3" onsubmit='return confirm({{ t('e_confirm_delete')|tojson }})'>
       <button class="btn btn-danger btn-sm">{{ t('delete') }}</button>
     </form>
   </div>
