@@ -787,19 +787,7 @@ def player_card(pid):
     trial_date = trial_row["session_date"] if trial_row else None
     msg = render_template_msg(st["template_renewal"], p["full_name"], info["left"], st["monthly_price"])
     wa = wa_link(p["guardian_phone"] or p["parent2_phone"] or p["phone"], msg)
-    # early-renewal option: day after previous expiry
-    # renewal start suggestion: the day after the current package ends (early
-    # renewal), else the day after the last package ended if it lapsed within
-    # ~5 weeks (forgot to renew), else today
-    prev_expiry = None
-    suggested_start = date.today().isoformat()
-    if info["sub"] and info["sub"].get("expiry_date"):
-        nxt = (date.fromisoformat(info["sub"]["expiry_date"]) + timedelta(days=1)).isoformat()
-        if info["sub"]["expiry_date"] >= date.today().isoformat():
-            prev_expiry = nxt
-            suggested_start = nxt
-        elif (date.today() - date.fromisoformat(nxt)).days <= 35:
-            suggested_start = nxt
+    prev_expiry, suggested_start = _renewal_start(info)
     schedule = _schedule_lines(con, p)
     con.close()
     return render_template("player_card.html", p=p, info=info, subs=subs, pays=pays, att=att,
@@ -831,6 +819,39 @@ def _schedule_lines(con, p):
     for name, lbl in out:   # "3:Sunday,3:Tuesday" -> one line per group
         merged.setdefault(name, []).append(lbl)
     return [f"{n}: {' · '.join(v)}" for n, v in merged.items()]
+
+
+def _renewal_start(info):
+    """Renewal start suggestion: the day after the current package ends (early
+    renewal), else the day after the last package ended if it lapsed within
+    ~5 weeks (forgot to renew), else today. Returns (prev_expiry, start)."""
+    prev_expiry = None
+    suggested_start = date.today().isoformat()
+    if info["sub"] and info["sub"].get("expiry_date"):
+        nxt = (date.fromisoformat(info["sub"]["expiry_date"]) + timedelta(days=1)).isoformat()
+        if info["sub"]["expiry_date"] >= date.today().isoformat():
+            prev_expiry = nxt
+            suggested_start = nxt
+        elif (date.today() - date.fromisoformat(nxt)).days <= 35:
+            suggested_start = nxt
+    return prev_expiry, suggested_start
+
+
+@app.route("/api/players/<int:pid>/renew-info")
+@require_role("admin")
+def api_renew_info(pid):
+    """What the quick-renew sheet on the attendance page needs for one player."""
+    con = db.get_db()
+    p = con.execute("SELECT * FROM players WHERE id=?", (pid,)).fetchone()
+    if not p:
+        con.close()
+        return jsonify({"error": "not_found"}), 404
+    info = player_sub_info(con, p)
+    _, start = _renewal_start(info)
+    balance = db.player_balance(con, pid)
+    con.close()
+    return jsonify({"id": pid, "name": p["full_name"], "suggested_start": start,
+                    "left": info["left"], "active": info["active"], "balance": balance})
 
 
 @app.route("/api/players/<int:pid>/renew", methods=["POST"])
@@ -1062,7 +1083,8 @@ def attendance_page():
     gdays = {g["id"]: db.group_days(g) for g in groups}
     glabel = {g["id"]: db.slots_label(db.group_slots(g), current_lang()) or g["time_slot"] for g in groups}
     return render_template("attendance.html", groups=groups, default_date=default_date, gdays=gdays, glabel=glabel,
-                           today=default_date, schedule=schedule, closed=closed, closed_groups=closed_groups)
+                           today=default_date, schedule=schedule, closed=closed, closed_groups=closed_groups,
+                           settings=st, real_today=date.today().isoformat())
 
 
 def _roster(con, gid, sdate, statuses=("active", "frozen", "pending")):
@@ -1085,8 +1107,11 @@ def _group_trains(g, sdate, st):
 def _tile(con, p, st, m=None):
     """One player tile on the attendance sheet."""
     info = player_sub_info(con, p, st)
+    # early renewal already recorded: a newer package waits after the current one
+    cur_start = (info["sub"] or {}).get("start_date") if info["active"] else None
+    queued = bool(cur_start) and any(s["start_date"] > cur_start for s in db._player_subs(con, p["id"]))
     return {
-        "id": p["id"], "name": p["full_name"],
+        "id": p["id"], "name": p["full_name"], "queued": queued,
         "status": m["status"] if m else "none",
         "left": info["left"], "paid": info["active"],
         "total": (info["sub"] or {}).get("sessions_total") or 0 if info["active"] else 0,

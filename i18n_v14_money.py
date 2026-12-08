@@ -2,6 +2,7 @@
 """v14 strings: finance, payments, insights, settings. Arabic in Jordanian dialect."""
 
 EN = {
+    "renew_queued": "Renewed ahead",
     "fin_reset_title": "Reset finance",
     "fin_reset_hint": "Deletes every payment, subscription, salary payout and expense. Players, groups, coaches and attendance stay. Use it to clear test data. This cannot be undone — export to Excel first if you need a copy.",
     "fin_reset_recurring": "Also delete recurring monthly costs (rent, etc.)",
@@ -51,6 +52,7 @@ EN = {
 }
 
 AR = {
+    "renew_queued": "تجدّد مسبقاً",
     "fin_reset_title": "تصفير الحسابات",
     "fin_reset_hint": "بيحذف كل الدفعات والاشتراكات والرواتب والمصاريف. اللاعبين والمجموعات والمدربين والحضور بيضلوا. استعمله لمسح بيانات التجربة. ما في رجعة — نزّل نسخة Excel قبل إذا بدك.",
     "fin_reset_recurring": "كمان احذف المصاريف الشهرية الثابتة (الإيجار وغيره)",
