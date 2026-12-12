@@ -1138,6 +1138,18 @@ def _tile(con, p, st, m=None):
     }
 
 
+def _off_sheet(con, p, st, marked):
+    """True for a player whose package ran out: no active subscription, not a first-timer
+    still owed the free trial, and nothing recorded for this day. They are handled from the
+    dashboard renewal list / player card until they renew, so they stay off the sheet."""
+    if marked or p["status"] == "pending":
+        return False
+    if db.get_active_subscription(con, p["id"], st):
+        return False
+    has_subs = bool(db._player_subs(con, p["id"]))
+    return has_subs or bool(p["trial_used"])
+
+
 @app.route("/api/attendance")
 @require_role("admin", "coach")
 def api_attendance_list():
@@ -1154,6 +1166,8 @@ def api_attendance_list():
         # frozen players are off the sheet: they can't be marked or billed
         if p["status"] == "frozen" or db.frozen_on(con, p["id"], sdate):
             frozen.append({"id": p["id"], "name": p["full_name"]})
+            continue
+        if _off_sheet(con, p, st, p["id"] in marks):
             continue
         out.append(_tile(con, p, st, marks.get(p["id"])))
     con.close()
@@ -1265,12 +1279,14 @@ def api_attendance_mark_all():
     gid = int(data["group_id"])
     sdate = data["date"]
     con = db.get_db()
-    players = [p for p in _roster(con, gid, sdate, ("active", "pending"))[0]
-               if not db.frozen_on(con, p["id"], sdate)]
-    _coach_on_court(con, sdate)
+    st = db.get_settings()
     existing = {r["player_id"]: r["status"] for r in con.execute(
         "SELECT player_id, status FROM attendance WHERE session_date=? AND group_id=?",
         (sdate, gid)).fetchall()}
+    players = [p for p in _roster(con, gid, sdate, ("active", "pending"))[0]
+               if not db.frozen_on(con, p["id"], sdate)
+               and not _off_sheet(con, p, st, p["id"] in existing)]
+    _coach_on_court(con, sdate)
     for p in players:
         if existing.get(p["id"]) != "present":
             db.mark_attendance(con, p["id"], sdate, gid, "present", marked_by=marker())

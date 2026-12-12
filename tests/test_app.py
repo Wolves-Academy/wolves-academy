@@ -548,6 +548,7 @@ def gate_schedule():
           "Saturday is a training day for the weekend group")
     # add an existing player to a group from the attendance sheet
     kid = new_player(con, "Existing Kid", gid=1)
+    db.create_subscription(con, kid, sat.isoformat(), price=20, sessions_total=12)   # paid players only show
     r = a.post("/api/attendance/add-existing", json={"player_id": kid, "group_id": wk["id"], "date": sat.isoformat()})
     check(r.status_code == 200 and r.get_json()["player"]["name"] == "Existing Kid", "existing player added")
     check("Existing Kid" in names(sat.isoformat(), wk["id"]) and "Existing Kid" in names(tue.isoformat(), 1),
@@ -580,7 +581,44 @@ def gate_schedule():
     return "GATE_SCHEDULE_OK"
 
 
-GATES = {"setup": gate_setup, "schedule": gate_schedule, "import": gate_import, "settings": gate_settings, "monthend": gate_monthend, "coaches": gate_coaches, "coachday": gate_coachday, "players": gate_players, "weekly": gate_weekly,
+# ---------------------------------------------------------------- expired players stay off the sheet
+def gate_expired():
+    set_days(ALL7)
+    a = admin()
+    con = db.get_db()
+    live = new_player(con, "Live Kid")
+    gone = new_player(con, "Gone Kid")
+    gone_marked = new_player(con, "Gone Marked")
+    fresh = new_player(con, "Fresh Kid", trial_used=0)
+    used_trial = new_player(con, "Trial Only")           # trial used, never paid
+    db.create_subscription(con, live, iso(-2), price=20, sessions_total=12)
+    for pid in (gone, gone_marked):                       # 2-session package from 40 days ago: long finished
+        db.create_subscription(con, pid, iso(-40), price=20, sessions_total=2)
+    con.execute("UPDATE players SET trial_used=0 WHERE id=?", (fresh,))
+    con.commit()
+    db.mark_attendance(con, gone_marked, iso(-35), 1, "present", "Coach X")
+
+    def names(day):
+        d = a.get(f"/api/attendance?group=1&date={day}").get_json()
+        return {p["name"] for p in d["players"]}
+    n = names(iso(0))
+    check("Live Kid" in n, "active player on the sheet")
+    check("Fresh Kid" in n, "first-timer (free trial) on the sheet")
+    check("Gone Kid" not in n, "expired player off the sheet")
+    check("Trial Only" not in n, "no package and trial used: off the sheet")
+    check("Gone Marked" not in n, "expired player not marked today is off the sheet")
+    check("Gone Marked" in names(iso(-35)), "an expired player already marked that day stays on that day")
+    a.post("/api/attendance/mark-all-present", json={"group_id": 1, "date": iso(0)})
+    rows = {r["player_id"] for r in con.execute(
+        "SELECT player_id FROM attendance WHERE session_date=? AND status='present'", (iso(0),)).fetchall()}
+    check(live in rows and gone not in rows and used_trial not in rows, "mark-all skips expired players")
+    db.create_subscription(con, gone, iso(0), price=20, sessions_total=12)
+    check("Gone Kid" in names(iso(0)), "renewed player is back on the sheet")
+    con.close()
+    return "GATE_EXPIRED_OK"
+
+
+GATES = {"expired": gate_expired, "setup": gate_setup, "schedule": gate_schedule, "import": gate_import, "settings": gate_settings, "monthend": gate_monthend, "coaches": gate_coaches, "coachday": gate_coachday, "players": gate_players, "weekly": gate_weekly,
          "trials": gate_trials, "cancel": gate_cancel, "pages": gate_pages, "legacy": gate_legacy}
 
 if __name__ == "__main__":
