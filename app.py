@@ -658,6 +658,8 @@ def player_form(pid=None):
             error = translate(current_lang(), "invalid_guardian")
         elif not first or not last:
             error = translate(current_lang(), "w_name_required")
+        elif db.find_duplicate_player(con, full, exclude_id=pid):
+            error = translate(current_lang(), "dup_player").replace("{n}", full)
         else:
             group_id, slots = _schedule_from_form(con, f)
             new_status = f.get("status") or "active"
@@ -1225,6 +1227,10 @@ def api_attendance_add_player():
     if gphone and not re.fullmatch(r"07\d{8}", gphone):
         return jsonify({"error": "bad_phone"}), 400
     con = db.get_db()
+    dup = db.find_duplicate_player(con, name)
+    if dup:
+        con.close()
+        return jsonify({"error": "duplicate", "player_id": dup["id"]}), 409
     grp = con.execute("SELECT * FROM groups WHERE id=?", (int(gid),)).fetchone()
     gender = grp["gender"] if grp and grp["gender"] in ("M", "F") else "M"
     # admins adding this way still create a pending row so it's reviewed like any other

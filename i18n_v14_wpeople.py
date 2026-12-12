@@ -3,6 +3,8 @@
 
 EN = {
     "w_name_required": "First and last name are required.",
+    "dup_player": "{n} is already in the system. Search for the player and renew or edit that record instead.",
+    "dup_player_short": "This player already exists.",
     "wp_first": "First name", "wp_middle": "Middle name", "wp_last": "Last name",
     "wp_school": "School", "wp_school_ph": "Pick or type the school name",
     "wp_parents": "Parents", "wp_father": "Father", "wp_father_phone": "Father phone (WhatsApp)",
@@ -17,6 +19,8 @@ EN = {
 
 AR = {
     "w_name_required": "الاسم الأول واسم العائلة مطلوبين.",
+    "dup_player": "{n} موجود أصلا في النظام. ابحث عن اللاعب وجدد اشتراكه أو عدل بياناته بدل ما تضيفه مرة ثانية.",
+    "dup_player_short": "هذا اللاعب موجود أصلا.",
     "wp_first": "الاسم الأول", "wp_middle": "اسم الأب", "wp_last": "اسم العائلة",
     "wp_school": "المدرسة", "wp_school_ph": "اختار أو اكتب اسم المدرسة",
     "wp_parents": "الأهل", "wp_father": "الأب", "wp_father_phone": "رقم الأب (واتساب)",

@@ -1621,6 +1621,22 @@ def weekly_cash(con, weeks=8, settings=None):
     return out
 
 
+def norm_name(name):
+    """Name as compared for duplicates: case and extra spaces do not matter."""
+    return " ".join((name or "").split()).casefold()
+
+
+def find_duplicate_player(con, full_name, exclude_id=None):
+    """The existing player (not 'left') with this same name, or None. One person, one record."""
+    key = norm_name(full_name)
+    if not key:
+        return None
+    for r in con.execute("SELECT id, full_name, status FROM players WHERE status!='left'").fetchall():
+        if r["id"] != exclude_id and norm_name(r["full_name"]) == key:
+            return r
+    return None
+
+
 def add_pending_player(con, full_name, group_id, guardian_phone="", gender="M",
                        birth_date="", added_by="coach"):
     """Quick add from the court: minimal fields, status=pending for admin review."""
