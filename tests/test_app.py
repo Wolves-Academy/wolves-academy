@@ -618,7 +618,33 @@ def gate_expired():
     return "GATE_EXPIRED_OK"
 
 
-GATES = {"expired": gate_expired, "setup": gate_setup, "schedule": gate_schedule, "import": gate_import, "settings": gate_settings, "monthend": gate_monthend, "coaches": gate_coaches, "coachday": gate_coachday, "players": gate_players, "weekly": gate_weekly,
+# ---------------------------------------------------------------- no duplicate players
+def gate_dupes():
+    set_days(ALL7)
+    a = admin()
+    con = db.get_db()
+    base = {"first_name": "Dana", "last_name": "Khalil", "group_id": "1", "status": "active"}
+    r = a.post("/players/new", data=base)
+    check(r.status_code == 302, "first save works")
+    n = lambda: con.execute("SELECT COUNT(*) c FROM players WHERE lower(full_name) LIKE 'dana%khalil'").fetchone()["c"]
+    check(n() == 1, "one Dana")
+    r = a.post("/players/new", data=base)
+    check(r.status_code == 200 and "already in the system" in r.get_data(as_text=True), "form refuses same name")
+    r = a.post("/players/new", data={**base, "first_name": "  DANA ", "last_name": "khalil"})
+    check(r.status_code == 200 and n() == 1, "case and spaces do not get around it")
+    r = a.post("/api/attendance/add-player", json={"name": "dana  KHALIL", "group_id": 1})
+    check(r.status_code == 409 and r.get_json()["error"] == "duplicate", "quick add refuses it too")
+    check(n() == 1, "still one Dana after every try")
+    r = a.post("/api/attendance/add-player", json={"name": "Someone New", "group_id": 1})
+    check(r.status_code == 200, "a different name is fine")
+    pid = con.execute("SELECT id FROM players WHERE full_name LIKE 'Dana%'").fetchone()["id"]
+    con.execute("UPDATE players SET status='left' WHERE id=?", (pid,)); con.commit()
+    check(a.post("/players/new", data=base).status_code == 302, "a player who left can come back as new")
+    con.close()
+    return "GATE_DUPES_OK"
+
+
+GATES = {"dupes": gate_dupes, "expired": gate_expired, "setup": gate_setup, "schedule": gate_schedule, "import": gate_import, "settings": gate_settings, "monthend": gate_monthend, "coaches": gate_coaches, "coachday": gate_coachday, "players": gate_players, "weekly": gate_weekly,
          "trials": gate_trials, "cancel": gate_cancel, "pages": gate_pages, "legacy": gate_legacy}
 
 if __name__ == "__main__":

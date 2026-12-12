@@ -273,7 +273,7 @@ const CLOSED_G = new Set({{ (closed_groups or [])|tojson }});   // "date|groupId
 const GDAYS = {{ gdays|tojson }};   // groupId -> its own training days ([] = academy days)
 const I18N = {
   left: {{ t('left_badge')|tojson }}, leftShort: {{ t('c_left_short')|tojson }}, noSub: {{ t('no_sub_badge')|tojson }}, saveError: {{ t('save_error')|tojson }},
-  newBadge: {{ t('new_badge')|tojson }}, addPlayer: {{ t('add_player')|tojson }}, addFailed: {{ t('add_failed')|tojson }},
+  newBadge: {{ t('new_badge')|tojson }}, addPlayer: {{ t('add_player')|tojson }}, addFailed: {{ t('add_failed')|tojson }}, dup: {{ t('dup_player_short')|tojson }},
   add: {{ t('add')|tojson }}, adding: {{ t('adding')|tojson }}, today: {{ t('today')|tojson }},
   yesterday: {{ t('yesterday')|tojson }}, tomorrow: {{ t('tomorrow')|tojson }}, notTraining: {{ t('not_training_day')|tojson }},
   markedOf: {{ t('marked_of')|tojson }}, closedDay: {{ t('c_closed_day')|tojson }}, frozenN: {{ t('c_frozen_n')|tojson }},
@@ -511,7 +511,7 @@ async function submitAdd(){
   const r = await fetch('/api/attendance/add-player', { method:'POST', headers:{'Content-Type':'application/json'},
     body: JSON.stringify({name, guardian_phone: phone, group_id: groupSel.value}) });
   btn.disabled = false; btn.textContent = I18N.add;
-  if (!r.ok) { err.textContent = I18N.addFailed; err.classList.remove('hidden'); return; }
+  if (!r.ok) { err.textContent = r.status === 409 ? I18N.dup : I18N.addFailed; err.classList.remove('hidden'); return; }
   const d = await r.json();
   players.push(d.player); players.sort((a,b) => a.name.localeCompare(b.name));
   ALL = null;

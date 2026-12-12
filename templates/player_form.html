@@ -151,8 +151,15 @@
     </section>
     {% endif %}
 
-    <button class="btn btn-ink btn-block">{{ t('save') }}</button>
+    <button class="btn btn-ink btn-block" id="saveBtn">{{ t('save') }}</button>
   </form>
+  <script>
+  /* one tap only: a double tap or a slow connection must never save the player twice */
+  (function(){ var f=document.getElementById('playerForm'); if(!f) return; var sent=false;
+    f.addEventListener('submit', function(e){ if(sent){ e.preventDefault(); return; } sent=true;
+      var b=document.getElementById('saveBtn'); if(b) b.disabled=true; });
+    window.addEventListener('pageshow', function(){ sent=false; var b=document.getElementById('saveBtn'); if(b) b.disabled=false; }); })();
+  </script>
 
   {% if player %}
   <form method="post" action="/players/{{ player.id }}/delete" onsubmit='return confirm({{ t('confirm_delete_player')|tojson }})'>

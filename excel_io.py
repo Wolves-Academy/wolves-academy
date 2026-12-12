@@ -301,7 +301,7 @@ def import_players(con, file_storage, suggest_group_fn, filename=None):
             gender = "F" if gd.startswith("F") or "أنثى" in gd or "بنت" in gd else "M"
             grp_name = g("group")
             group_id = groups.get(grp_name) or groups.get(grp_name.lower()) or suggest_group_fn(con, birth, gender)
-            if con.execute("SELECT id FROM players WHERE full_name=?", (name,)).fetchone():
+            if __import__("database").find_duplicate_player(con, name):
                 skipped += 1
                 continue
             parts = name.split()
