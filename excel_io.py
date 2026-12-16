@@ -22,8 +22,8 @@ def _sheet(wb, title, headers, rows, rtl=True):
         c.fill = HEADER_FILL
         c.font = HEADER_FONT
         c.alignment = Alignment(horizontal="center")
-    for r in rows:
-        ws.append(list(r))
+    for r in rows:   # text starting with = + - @ would run as a formula in Excel: force it to text
+        ws.append([("'" + v) if isinstance(v, str) and v[:1] in ("=", "+", "-", "@", "\t", "\r") else v for v in r])
     # auto column widths
     for i, h in enumerate(headers, 1):
         width = len(str(h)) + 4
@@ -34,7 +34,7 @@ def _sheet(wb, title, headers, rows, rtl=True):
     return ws
 
 
-def export_all(con):
+def export_all(con, active_count=None):
     """Return xlsx bytes with Players / Subscriptions / Payments / Attendance / Summary sheets."""
     wb = Workbook()
     wb.remove(wb.active)
@@ -106,8 +106,7 @@ def export_all(con):
     except Exception:
         other_exp = 0
     kpis = [
-        ("اللاعبين الفعالين / Active players",
-         con.execute("SELECT COUNT(*) c FROM players WHERE status='active'").fetchone()["c"]),
+        ("اللاعبين الفعالين / Active players", active_count),
         ("إيراد هذا الشهر / Revenue this month (JD)", revenue),
         ("مصاريف هذا الشهر / Expenses this month (JD)", other_exp),
         ("اشتراكات فعالة / Active subscriptions",

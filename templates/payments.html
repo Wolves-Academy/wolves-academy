@@ -35,7 +35,7 @@
       <div class="row">
         <div class="flex-1 min-w-0">
           <a href="/players/{{ r.player_id }}" class="font-bold truncate block hover:text-accent">{{ r.full_name }}</a>
-          <div class="sub num">{{ r.date }} · {{ t(r.method) if r.method in ['cash','cliq','other'] else r.method }}{% if r.note %} · {{ r.note }}{% endif %}</div>
+          <div class="sub num">{{ r.date }} · {{ t(r.method) if r.method in ['cash','cliq','other'] else r.method }}{% if r.bank_amount is not none and r.bank_amount < r.amount %} · {{ t('cq_bank_short', b=money(r.bank_amount), n=((r.amount - r.bank_amount) * 100)|round(1)|string|replace('.0', '')) }}{% endif %}{% if r.note %} · {{ r.note }}{% endif %}</div>
         </div>
         <a class="sub num hover:text-accent" href="/receipt/{{ r.id }}">{{ r.receipt_no }}</a>
         <span class="num font-bold w-20 text-end">{{ money(r.amount) }}</span>

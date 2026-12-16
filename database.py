@@ -4,14 +4,65 @@ import json
 import os
 import re
 import shutil
+import sys
 import sqlite3
 import time
+import contextlib
+import contextvars
 from datetime import date, datetime, timedelta
 from functools import lru_cache
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-DB_PATH = os.path.join(BASE_DIR, "academy.db")
+DB_PATH = os.environ.get("WSA_DB_PATH") or os.path.join(BASE_DIR, "academy.db")
 BACKUP_DIR = os.path.join(BASE_DIR, "backups")
+
+# ---------- two separate academies in one app ----------
+# amman = the live academy (Postgres schema "public", file academy.db): never moved or renamed.
+# wolves = the Ma'arif private-sessions academy (Postgres schema "wolves", file wolves.db).
+# Everything below the connection layer is single-academy code: the current academy is a
+# per-request ContextVar that get_db() and the SQL translator read.
+ACADEMIES = {
+    "amman": {"schema": "public", "file": None, "receipt": "AM", "name_en": "Amman Academy",
+              "name_ar": "أكاديمية عمّان", "model": "group"},
+    "wolves": {"schema": "wolves", "file": "wolves.db", "receipt": "WF", "name_en": "Wolves Academy",
+               "name_ar": "أكاديمية وولفز", "model": "private"},
+}
+_ACAD = contextvars.ContextVar("academy", default="amman")
+
+
+def current_academy():
+    return _ACAD.get()
+
+
+def set_academy(slug):
+    if slug not in ACADEMIES:
+        raise ValueError("unknown academy")
+    _ACAD.set(slug)
+
+
+@contextlib.contextmanager
+def use_academy(slug):
+    """Run a block against another academy (intake role, tests)."""
+    if slug not in ACADEMIES:
+        raise ValueError("unknown academy")
+    tok = _ACAD.set(slug)
+    try:
+        yield
+    finally:
+        _ACAD.reset(tok)
+
+
+def academy_info(slug=None):
+    return ACADEMIES[slug or _ACAD.get()]
+
+
+def _schema():
+    return ACADEMIES[_ACAD.get()]["schema"]
+
+
+def sqlite_path(slug=None):
+    f = ACADEMIES[slug or _ACAD.get()]["file"]
+    return DB_PATH if not f else os.path.join(os.path.dirname(DB_PATH), f)
 
 DEFAULT_SETTINGS = {
     "monthly_price": 85,
@@ -179,6 +230,11 @@ CREATE TABLE IF NOT EXISTS events (
     amount REAL,                           -- sponsorship / fee in JD (optional)
     notes TEXT DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS login_attempts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    key TEXT NOT NULL,
+    at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS player_freezes (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     player_id INTEGER NOT NULL REFERENCES players(id),
@@ -194,6 +250,8 @@ EXP_ONCE, EXP_MONTHLY, EXP_PER_SESSION = 0, 1, 2
 # ---------- connection: SQLite locally, Postgres (Supabase) when DATABASE_URL is set ----------
 
 def _pg_url():
+    if os.environ.get("VERCEL_ENV") == "preview" and not os.environ.get("WSA_PREVIEW_DB_OK"):
+        return ""          # a preview without its own database never connects to anything real
     # DATABASE_URL set by hand, or POSTGRES_URL from the Supabase <-> Vercel integration
     url = (os.environ.get("DATABASE_URL") or os.environ.get("POSTGRES_URL") or "").strip()
     if "?" in url:
@@ -219,9 +277,66 @@ class Row(dict):
 _SUM_EQ = re.compile(r"SUM\(\s*([\w.]+)\s*=\s*'([^']*)'\s*\)", re.I)
 
 
-@lru_cache(maxsize=2048)
-def _pg_sql(sql):
+_TABLES = ("coach_attendance", "checkin_tokens", "coach_logins", "salary_payouts", "player_freezes",
+           "subscriptions", "attendance", "payments", "settings", "expenses", "players", "coaches",
+           "groups", "events", "login_attempts", "packages", "trials", "makeups", "coach_days",
+           "wa_sends", "wa_send_items")
+_TABLE_RE = re.compile(r"(?<![\w.])(" + "|".join(_TABLES) + r")(?!\w)")
+
+# Feature modules add their own tables/migrations through this registry (see feat_*.py):
+#   db.register_feature(schema_sql, migrate_fn)  -> extra CREATE TABLE text + an additive migration
+EXTRA_SCHEMA = []
+EXTRA_MIGRATIONS = []
+
+
+def register_feature(schema_sql="", migrate=None):
+    if schema_sql:
+        EXTRA_SCHEMA.append(schema_sql)
+        for t in re.findall(r"CREATE TABLE IF NOT EXISTS (\w+)", schema_sql):
+            if t not in _TABLES:
+                _TABLE_NAMES.add(t)
+        _rebuild_table_re()
+    if migrate:
+        EXTRA_MIGRATIONS.append(migrate)
+
+
+_TABLE_NAMES = set(_TABLES)
+
+
+def _rebuild_table_re():
+    global _TABLE_RE
+    names = sorted(_TABLE_NAMES, key=len, reverse=True)
+    _TABLE_RE = re.compile(r"(?<![\w.])(" + "|".join(names) + r")(?!\w)")
+    _pg_sql.cache_clear()
+
+
+def strip_comments(sql):
+    """Remove `-- line comments` that sit outside 'string literals' (an apostrophe in a comment must not open a string)."""
+    out = []
+    for line in sql.split("\n"):
+        in_str, cut = False, None
+        for i, ch in enumerate(line):
+            if ch == "'":
+                in_str = not in_str
+            elif not in_str and line.startswith("--", i):
+                cut = i
+                break
+        out.append(line if cut is None else line[:cut])
+    return "\n".join(out)
+
+
+def _qualify(sql, schema):
+    """Prefix every table name with its schema, leaving 'string literals' untouched."""
+    sql = strip_comments(sql)
+    parts = re.split(r"('(?:[^']|'')*')", sql)
+    return "".join(p if i % 2 else _TABLE_RE.sub(schema + r".\1", p) for i, p in enumerate(parts))
+
+
+@lru_cache(maxsize=4096)
+def _pg_sql(sql, schema="public"):
     """Translate this app's SQLite dialect to Postgres. Returns (sql, is_insert)."""
+    if schema != "public":
+        sql = _qualify(sql, schema)
     s = _SUM_EQ.sub(r"SUM(CASE WHEN \1='\2' THEN 1 ELSE 0 END)", sql)
     s = re.sub(r"\bINTEGER PRIMARY KEY AUTOINCREMENT\b", "SERIAL PRIMARY KEY", s)
     s = re.sub(r"\bREAL\b", "DOUBLE PRECISION", s)
@@ -262,7 +377,7 @@ class _PgConn:
         self.raw = raw
 
     def execute(self, sql, params=()):
-        q, is_insert = _pg_sql(sql)
+        q, is_insert = _pg_sql(sql, _schema())
         cur = self.raw.cursor(row_factory=_pg_row_factory)
         cur.execute(q, tuple(params) if params else None)
         return _PgCursor(cur, is_insert)
@@ -272,12 +387,15 @@ class _PgConn:
             self.execute(sql, p)
 
     def executescript(self, script):
-        for stmt in (x.strip() for x in script.split(";")):
-            if stmt and not all(l.strip().startswith("--") or not l.strip() for l in stmt.splitlines()):
+        for stmt in (x.strip() for x in strip_comments(script).split(";")):
+            if stmt:
                 self.execute(stmt)
 
     def commit(self):
         pass                                          # autocommit: every statement is saved at once
+
+    def rollback(self):
+        pass
 
     def close(self):
         _pg_pool().putconn(self.raw)
@@ -309,7 +427,7 @@ def is_postgres():
 def get_db():
     if is_postgres():
         return _PgConn(_pg_pool().getconn())
-    con = sqlite3.connect(DB_PATH)
+    con = sqlite3.connect(sqlite_path())
     con.row_factory = sqlite3.Row
     con.execute("PRAGMA foreign_keys = ON")
     return con
@@ -360,37 +478,116 @@ def copy_from(src_url):
     return done
 
 
+@contextlib.contextmanager
+def atomic(con):
+    """All-or-nothing block: BEGIN..COMMIT on Postgres (safe on the transaction pooler: one backend per
+    transaction), a normal transaction on SQLite. Use for multi-row writes (convert, make-up, send)."""
+    if isinstance(con, _PgConn):
+        with con.raw.transaction():
+            yield con
+    else:
+        try:
+            yield con
+            con.commit()
+        except Exception:
+            con.rollback()
+            raise
+
+
 def _columns(con, table):
     if is_postgres():
         return {r["column_name"] for r in con.execute(
-            "SELECT column_name FROM information_schema.columns WHERE table_name=?", (table,)).fetchall()}
+            "SELECT column_name FROM information_schema.columns WHERE table_name=? AND table_schema=?",
+            (table, _schema())).fetchall()}
     return {r["name"] for r in con.execute(f"PRAGMA table_info({table})").fetchall()}
 
 
-SCHEMA_V = 2   # bump when SCHEMA/_migrate change; a cold start skips setup when the DB is current
+SCHEMA_V = 3   # bump when SCHEMA/_migrate change; a cold start skips setup when the DB is current
 
 
-def init_db():
+ACADEMY_DEFAULTS = {
+    # wolves: private sessions, its own prices/packages; admin PIN comes from WOLVES_ADMIN_PIN when set
+    "wolves": {"monthly_price": 120, "sessions_per_month": 8, "expiry_days": 45,
+               "bundles": [], "template_renewal": "مرحبا، باقة [الاسم] بأكاديمية وولفز قرّب تخلص (ضل [X] جلسات). للتجديد: [السعر] دينار. يعطيكم العافية."},
+}
+
+
+def _src(fn):
+    import inspect
+    try:
+        return inspect.getsource(fn)
+    except (OSError, TypeError):
+        return getattr(fn, "__qualname__", "")
+
+
+def _schema_version():
+    import hashlib
+    h = hashlib.sha1((SCHEMA + "".join(EXTRA_SCHEMA) + "".join(_src(f) for f in EXTRA_MIGRATIONS) + _src(_migrate)
+                      + getattr(sys.modules[__name__], "MIGRATE_REV", "")).encode()).hexdigest()[:8]
+    return f"{SCHEMA_V}.{h}"
+
+
+def init_db(academy=None):
+    if academy:
+        with use_academy(academy):
+            return init_db()
     con = get_db()
     try:
+        if is_postgres() and _schema() != "public":
+            con.execute("CREATE SCHEMA IF NOT EXISTS " + _schema())
+        if _is_current(con):
+            return                # ~30 round trips saved on every serverless cold start
+        if isinstance(con, _PgConn):
+            # one cold start at a time: DDL + data setup in a single transaction under an advisory lock
+            with con.raw.transaction():
+                con.raw.execute("SET LOCAL lock_timeout = '15s'")
+                con.raw.execute("SELECT pg_advisory_xact_lock(%s)", (7340 + list(ACADEMIES).index(_ACAD.get()),))
+                if not _is_current(con):
+                    _init_body(con)
+        else:
+            _init_body(con)
+    finally:
+        con.close()
+
+
+def _is_current(con):
+    if isinstance(con, _PgConn) and not con.execute(
+            "SELECT 1 FROM information_schema.tables WHERE table_schema=? AND table_name='settings'",
+            (_schema(),)).fetchone():
+        return False                       # no tables yet (a failing query would abort the init transaction)
+    try:
         row = con.execute("SELECT data FROM settings WHERE id=1").fetchone()
-        if row and json.loads(row["data"]).get("schema_v") == SCHEMA_V:
-            con.close()   # ~30 round trips saved on every serverless cold start
-            return
     except Exception:
-        try:
-            con.rollback()   # Postgres: the failed query (no tables yet) aborts the transaction
-        except Exception:
-            pass
+        return False                       # no tables yet (SQLite: error; Postgres: caught by the schema probe)
+    if not row:
+        return False
+    data = json.loads(row["data"])
+    env_pin = os.environ.get(_ACAD.get().upper() + "_ADMIN_PIN")
+    if env_pin and data.get("admin_pin") in ("0000", "1234", "", None) and env_pin != data.get("admin_pin"):
+        return False                       # the host set a real PIN after the first start: apply it
+    return data.get("schema_v") == _schema_version()
+
+
+def _init_body(con):
     con.executescript(SCHEMA)
     _migrate(con)
-    if con.execute("SELECT COUNT(*) c FROM groups").fetchone()["c"] == 0:
+    for extra in EXTRA_SCHEMA:
+        con.executescript(extra)
+    _enable_rls(con, "".join(EXTRA_SCHEMA))      # feature tables exist only now, not when _migrate ran
+    for fn in EXTRA_MIGRATIONS:
+        fn(con)
+    if con.execute("SELECT COUNT(*) c FROM groups").fetchone()["c"] == 0 and _ACAD.get() == "amman":
         con.executemany(
             "INSERT INTO groups (name_ar,name_en,min_age,max_age,gender,schedule_days,time_slot) VALUES (?,?,?,?,?,?,?)",
             SEED_GROUPS,
         )
     if con.execute("SELECT COUNT(*) c FROM settings").fetchone()["c"] == 0:
-        con.execute("INSERT INTO settings (id, data) VALUES (1, ?)", (json.dumps(DEFAULT_SETTINGS),))
+        first = dict(DEFAULT_SETTINGS)
+        first.update(ACADEMY_DEFAULTS.get(_ACAD.get(), {}))
+        first["admin_pin"] = os.environ.get(_ACAD.get().upper() + "_ADMIN_PIN") or first["admin_pin"]
+        if _ACAD.get() != "amman":
+            first["wolves_pricing"] = True        # the one-time Amman price reset must not run here
+        con.execute("INSERT INTO settings (id, data) VALUES (1, ?)", (json.dumps(first, ensure_ascii=False),))
     # salary Due/Paid tracking starts the month this version first ran: earlier
     # months were settled outside the app and must not show up as owed
     row = con.execute("SELECT data FROM settings WHERE id=1").fetchone()
@@ -418,13 +615,28 @@ def init_db():
                     "AND NOT EXISTS (SELECT 1 FROM subscriptions s WHERE s.player_id=players.id)")
         data["trial_fix"] = True
         changed = True
-    if data.get("schema_v") != SCHEMA_V:
-        data["schema_v"] = SCHEMA_V
+    env_pin = os.environ.get(_ACAD.get().upper() + "_ADMIN_PIN")
+    if env_pin and data.get("admin_pin") in ("0000", "1234", "", None) and data.get("admin_pin") != env_pin:
+        data["admin_pin"] = env_pin          # a default PIN never survives once the host sets a real one
+        changed = True
+    if data.get("schema_v") != _schema_version():
+        data["schema_v"] = _schema_version()
         changed = True
     if changed:
         con.execute("UPDATE settings SET data=? WHERE id=1", (json.dumps(data, ensure_ascii=False),))
     con.commit()
-    con.close()
+
+
+def _enable_rls(con, sql):
+    if is_postgres():
+        # Supabase also serves every public table over its web API; with row level security on
+        # and no policies that API sees nothing, while this app (the table owner) is unaffected
+        on = {r[0] for r in con.execute(
+            "SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace "
+            "WHERE n.nspname=? AND c.relrowsecurity", (_schema(),)).fetchall()}
+        for t in re.findall(r"CREATE TABLE IF NOT EXISTS (\w+)", sql):
+            if t not in on:      # ENABLE takes a heavy lock on a live table, so only when it is needed
+                con.execute(f"ALTER TABLE {t} ENABLE ROW LEVEL SECURITY")
 
 
 def _migrate(con):
@@ -451,27 +663,24 @@ def _migrate(con):
                         (json.dumps(parse_days_text(text, g["time_slot"])), g["id"]))
     if "slots" not in cols:
         con.execute("ALTER TABLE players ADD COLUMN slots TEXT DEFAULT ''")
+    for col, ddl in (("lead", "TEXT DEFAULT ''"), ("source", "TEXT DEFAULT ''"), ("referred_by_id", "INTEGER"),
+                     ("referred_by_name", "TEXT DEFAULT ''")):
+        if col not in cols:                     # intake / trial / referral tracking (additive)
+            con.execute(f"ALTER TABLE players ADD COLUMN {col} {ddl}")
     if "method" not in _columns(con, "coach_attendance"):
         con.execute("ALTER TABLE coach_attendance ADD COLUMN method TEXT DEFAULT ''")
     scols = _columns(con, "subscriptions")
     if "paused_days" not in scols:
         con.execute("ALTER TABLE subscriptions ADD COLUMN paused_days INTEGER DEFAULT 0")
-    try:
-        ecols = _columns(con, "expenses")
-        if ecols and "recurring" not in ecols:
-            con.execute("ALTER TABLE expenses ADD COLUMN recurring INTEGER DEFAULT 0")
-        if ecols and "end_date" not in ecols:
-            con.execute("ALTER TABLE expenses ADD COLUMN end_date TEXT")
-        if ecols and "qty" not in ecols:
-            con.execute("ALTER TABLE expenses ADD COLUMN qty REAL DEFAULT 1")
-            con.execute("ALTER TABLE expenses ADD COLUMN unit_price REAL")
-    except Exception:
-        pass
-    if is_postgres():
-        # Supabase also serves every public table over its web API; with row level security on
-        # and no policies that API sees nothing, while this app (the table owner) is unaffected
-        for t in COPY_TABLES:
-            con.execute(f"ALTER TABLE {t} ENABLE ROW LEVEL SECURITY")
+    ecols = _columns(con, "expenses")
+    if ecols and "recurring" not in ecols:
+        con.execute("ALTER TABLE expenses ADD COLUMN recurring INTEGER DEFAULT 0")
+    if ecols and "end_date" not in ecols:
+        con.execute("ALTER TABLE expenses ADD COLUMN end_date TEXT")
+    if ecols and "qty" not in ecols:
+        con.execute("ALTER TABLE expenses ADD COLUMN qty REAL DEFAULT 1")
+        con.execute("ALTER TABLE expenses ADD COLUMN unit_price REAL")
+    _enable_rls(con, SCHEMA)
     # players frozen before freeze periods existed get an open freeze row
     for p in con.execute("SELECT id, frozen_at FROM players WHERE status='frozen' AND frozen_at IS NOT NULL").fetchall():
         has = con.execute("SELECT 1 FROM player_freezes WHERE player_id=? AND end_date IS NULL",
@@ -486,22 +695,24 @@ def _migrate(con):
         "AND (f.end_date IS NULL OR attendance.session_date < f.end_date))")
 
 
-_SETTINGS = {"at": 0.0, "data": None, "key": None}
+_SETTINGS = {}      # (db url, file, academy) -> (time, json); one entry per academy, never swapped
 
 
 def get_settings():
     # settings are read by nearly every helper; on a remote database a 5-second copy saves
     # dozens of round trips per page (ponytail: per-process cache, 5s staleness across workers)
-    key = (_pg_url(), DB_PATH)
-    if _SETTINGS["data"] is not None and _SETTINGS["key"] == key and time.time() - _SETTINGS["at"] < 5:
-        return json.loads(_SETTINGS["data"])
+    key = (_pg_url(), sqlite_path(), _ACAD.get())
+    hit = _SETTINGS.get(key)
+    if hit and time.time() - hit[0] < 5:
+        return json.loads(hit[1])
     con = get_db()
     row = con.execute("SELECT data FROM settings WHERE id=1").fetchone()
     con.close()
     data = dict(DEFAULT_SETTINGS)
+    data.update(ACADEMY_DEFAULTS.get(_ACAD.get(), {}))
     if row:
         data.update(json.loads(row["data"]))
-    _SETTINGS.update(at=time.time(), data=json.dumps(data), key=key)
+    _SETTINGS[key] = (time.time(), json.dumps(data))
     return data
 
 
@@ -510,7 +721,7 @@ def save_settings(data):
     con.execute("UPDATE settings SET data=? WHERE id=1", (json.dumps(data, ensure_ascii=False),))
     con.commit()
     con.close()
-    _SETTINGS["data"] = None
+    _SETTINGS.pop((_pg_url(), sqlite_path(), _ACAD.get()), None)
 
 
 # ---------- business helpers ----------
@@ -889,14 +1100,56 @@ def sub_progress(con, sub, settings=None):
     return out
 
 
+def _makeup_pairs(con, sub, settings, skip):
+    """[(missed, makeup)] booked/done make-ups of this subscription that still hold (not on a closed or
+    frozen day). Private-session academies only: any other academy costs zero queries."""
+    if ACADEMIES[_ACAD.get()]["model"] != "private":
+        return []
+    allm = _cached(con, ("makeups", _ACAD.get()), lambda c: _group(c.execute(
+        "SELECT sub_id, missed_date, makeup_date FROM makeups WHERE status IN ('booked','done')").fetchall(),
+        "sub_id"))
+    rows = allm.get(sub["id"], []) if allm is not None else con.execute(
+        "SELECT missed_date, makeup_date FROM makeups WHERE sub_id=? AND status IN ('booked','done')",
+        (sub["id"],)).fetchall()
+    closed = closed_dates(settings) if rows else ()
+    pairs = [(_d(r["missed_date"]), _d(r["makeup_date"])) for r in rows]
+    return [(m, u) for m, u in pairs if u not in closed and not (skip and skip(u))]
+
+
+def _makeup_on_mark(con, player_id, d, status):
+    """Attendance hook (private academies): present on a make-up date = done; a missed date that is no
+    longer absent loses its make-up."""
+    if ACADEMIES[_ACAD.get()]["model"] != "private":
+        return
+    if status == "present":
+        con.execute("UPDATE makeups SET status='done' WHERE player_id=? AND makeup_date=? AND status='booked'",
+                    (player_id, d))
+    else:
+        con.execute("UPDATE makeups SET status='booked' WHERE player_id=? AND makeup_date=? AND status='done'",
+                    (player_id, d))
+    if status != "absent":
+        con.execute("UPDATE makeups SET status='cancelled' WHERE player_id=? AND missed_date=? AND status='booked'",
+                    (player_id, d))
+    con.commit()
+
+
 def _sub_progress(con, sub, settings=None):
     settings = settings or get_settings()
     total = int(sub["sessions_total"] or 0)
     # legacy: freezes before player_freezes existed shifted the calendar by N days
     paused = int(sub["paused_days"]) if ("paused_days" in sub.keys() and sub["paused_days"]) else 0
     today = date.today()
-    sched = session_dates(sub["start_date"], total, settings, player_skipper(con, sub["player_id"], settings),
+    skip = player_skipper(con, sub["player_id"], settings)
+    mk = _makeup_pairs(con, sub, settings, skip)
+    if mk:      # a missed session with a make-up is skipped, the make-up date joins the schedule, first N win
+        missed = {m for m, _ in mk}
+        skip = (lambda d, s0=skip: d in missed or bool(s0 and s0(d)))
+    sched = session_dates(sub["start_date"], total + len(mk), settings, skip,
                           player_weekdays(con, sub["player_id"]))
+    if mk:
+        sched = sorted(set(sched) | {u for _, u in mk})[:total]
+    else:
+        sched = sched[:total]
     if sched:
         expiry_iso = (sched[-1] + timedelta(days=paused)).isoformat()
         cutoff = today - timedelta(days=paused)
@@ -974,7 +1227,7 @@ def refresh_unpaid(con, player_id, settings=None):
 
 def next_receipt_no(con):
     year = date.today().year
-    prefix = f"DA-{year}-"
+    prefix = f"{ACADEMIES[_ACAD.get()]['receipt']}-{year}-"
     row = con.execute(
         "SELECT receipt_no FROM payments WHERE receipt_no LIKE ? ORDER BY id DESC LIMIT 1", (prefix + "%",)
     ).fetchone()
@@ -992,8 +1245,18 @@ def subscription_expiry(start_date, sessions_total, settings=None):
     return (_d(start_date) + timedelta(days=int(settings.get("expiry_days", 35)))).isoformat()
 
 
+def norm_bank(amount, method, bank):
+    """bank_amount to store: None unless a CliQ payment names what reached the bank (0 <= bank <= amount)."""
+    if method != "cliq" or bank in (None, ""):
+        return None
+    bank = float(bank)
+    if not (0 <= bank <= float(amount)) or bank != bank:
+        raise ValueError("bank_amount")
+    return round(bank, 3)
+
+
 def create_subscription(con, player_id, start_date, price=None, sessions_total=None,
-                        method="cash", note="", amount=None, pay_date=None):
+                        method="cash", note="", amount=None, pay_date=None, package_id=None, bank_amount=None):
     """New subscription + payment in one flow. `price` is what the package costs,
     `amount` what was actually handed over now (less = balance owed; 0 = nothing
     paid yet, no payment row). Returns (sub_id, receipt_no or None)."""
@@ -1001,6 +1264,7 @@ def create_subscription(con, player_id, start_date, price=None, sessions_total=N
     price = float(price if price not in (None, "") else st["monthly_price"])
     sessions_total = int(sessions_total if sessions_total not in (None, "") else st["sessions_per_month"])
     amount = float(amount if amount not in (None, "") else price)
+    bank = norm_bank(amount, method, bank_amount) if amount > 0 else None
     expiry = subscription_expiry(start_date, sessions_total, st)
     con.execute(
         "UPDATE subscriptions SET status='finished' WHERE player_id=? AND status='active'", (player_id,)
@@ -1011,29 +1275,37 @@ def create_subscription(con, player_id, start_date, price=None, sessions_total=N
         (player_id, start_date, sessions_total, price, expiry),
     )
     sub_id = cur.lastrowid
+    pk = con.execute("SELECT id, name_en, name_ar FROM packages WHERE id=?", (int(package_id),)).fetchone() \
+        if str(package_id or "").isascii() and str(package_id or "").isdecimal() and len(str(package_id)) < 9 else None
+    if pk:        # which named package was sold (the price and sessions above stay what was typed)
+        con.execute("UPDATE subscriptions SET package_id=?, package_name=? WHERE id=?",
+                    (pk["id"], pk["name_en"] or pk["name_ar"], sub_id))
     receipt = None
     if amount > 0:
         receipt = next_receipt_no(con)
         con.execute(
-            "INSERT INTO payments (player_id,subscription_id,amount,date,method,note,receipt_no) VALUES (?,?,?,?,?,?,?)",
-            (player_id, sub_id, amount, pay_date or today_str(), method, note, receipt),
+            "INSERT INTO payments (player_id,subscription_id,amount,date,method,note,receipt_no,bank_amount) "
+            "VALUES (?,?,?,?,?,?,?,?)",
+            (player_id, sub_id, amount, pay_date or today_str(), method, note, receipt, bank),
         )
     con.commit()
     refresh_unpaid(con, player_id, st)
     return sub_id, receipt
 
 
-def add_payment(con, player_id, amount, pay_date=None, method="cash", note="", sub_id=None):
+def add_payment(con, player_id, amount, pay_date=None, method="cash", note="", sub_id=None, bank_amount=None):
     """Record money received against a player's balance (attached to their
     latest subscription unless one is given). Returns the receipt number."""
     if sub_id is None:
         row = con.execute("SELECT id FROM subscriptions WHERE player_id=? ORDER BY start_date DESC, id DESC LIMIT 1",
                           (player_id,)).fetchone()
         sub_id = row["id"] if row else None
+    bank = norm_bank(amount, method, bank_amount)
     receipt = next_receipt_no(con)
     con.execute(
-        "INSERT INTO payments (player_id,subscription_id,amount,date,method,note,receipt_no) VALUES (?,?,?,?,?,?,?)",
-        (player_id, sub_id, float(amount), pay_date or today_str(), method, note, receipt))
+        "INSERT INTO payments (player_id,subscription_id,amount,date,method,note,receipt_no,bank_amount) "
+        "VALUES (?,?,?,?,?,?,?,?)",
+        (player_id, sub_id, float(amount), pay_date or today_str(), method, note, receipt, bank))
     con.commit()
     return receipt
 
@@ -1078,6 +1350,8 @@ def delete_subscription(con, sub_id, drop_payments=True):
     """Delete a subscription (e.g. added by mistake). Optionally remove its payments
     so revenue isn't inflated by the false entry."""
     sub = con.execute("SELECT player_id FROM subscriptions WHERE id=?", (sub_id,)).fetchone()
+    if ACADEMIES[_ACAD.get()]["model"] == "private":
+        con.execute("DELETE FROM makeups WHERE sub_id=?", (sub_id,))
     if drop_payments:
         con.execute("DELETE FROM payments WHERE subscription_id=?", (sub_id,))
     else:
@@ -1098,6 +1372,7 @@ def reset_finance(con, include_recurring=False):
     exp_where = "" if include_recurring else " WHERE COALESCE(recurring,0)=0"
     counts["expenses"] = con.execute("SELECT COUNT(*) n FROM expenses" + exp_where).fetchone()["n"]
     con.execute("DELETE FROM payments")
+    con.execute("DELETE FROM makeups")
     con.execute("DELETE FROM subscriptions")
     con.execute("DELETE FROM salary_payouts")
     con.execute("DELETE FROM expenses" + exp_where)
@@ -1114,6 +1389,8 @@ def reset_finance(con, include_recurring=False):
 
 def delete_player(con, player_id):
     """Permanently remove a player and everything linked to them."""
+    if ACADEMIES[_ACAD.get()]["model"] == "private":
+        con.execute("DELETE FROM makeups WHERE player_id=?", (player_id,))
     con.execute("DELETE FROM attendance WHERE player_id=?", (player_id,))
     con.execute("DELETE FROM payments WHERE player_id=?", (player_id,))
     con.execute("DELETE FROM subscriptions WHERE player_id=?", (player_id,))
@@ -1138,6 +1415,7 @@ def mark_attendance(con, player_id, session_date, group_id, status, marked_by=""
         if existing:
             con.execute("DELETE FROM attendance WHERE id=?", (existing["id"],))
         con.commit()
+        _makeup_on_mark(con, player_id, session_date, "none")
         return {"status": "none", "unpaid": False, "trial": False}
 
     unpaid = 0
@@ -1168,6 +1446,7 @@ def mark_attendance(con, player_id, session_date, group_id, status, marked_by=""
             (player_id, session_date, group_id, status, marked_by, now, unpaid, trial),
         )
     con.commit()
+    _makeup_on_mark(con, player_id, session_date, status)
     return {"status": status, "unpaid": bool(unpaid), "trial": bool(trial)}
 
 
@@ -1195,7 +1474,16 @@ def freeze_player(con, player_id, on=None, until=None):
     refresh_unpaid(con, player_id)
 
 
-_FREEZE_SYNC = {"day": None}
+class _PerAcademy(dict):
+    """{"day": ...} that holds one value per academy, so one academy's sync never skips another's."""
+    def __getitem__(self, k):
+        return dict.get(self, (_ACAD.get(), k))
+
+    def __setitem__(self, k, v):
+        dict.__setitem__(self, (_ACAD.get(), k), v)
+
+
+_FREEZE_SYNC = _PerAcademy()
 
 
 def sync_freeze_status(con, force=False):
@@ -1316,6 +1604,21 @@ def coach_month_sessions(con, coach_id, month=None):
         (coach_id, month + "%")).fetchone()["c"]
 
 
+def coach_month_hours(con, coach_id, month=None):
+    """Hours the coach confirmed in the coach portal this month."""
+    month = month or date.today().strftime("%Y-%m")
+    return round(con.execute("SELECT COALESCE(SUM(confirmed_hours),0) h FROM coach_days WHERE coach_id=? "
+                             "AND day LIKE ? AND confirmed_at IS NOT NULL", (coach_id, month + "%")).fetchone()["h"], 2)
+
+
+def coach_unconfirmed_hours(con, coach_id, month=None):
+    """Hours the admin scheduled (up to today) that the coach has not confirmed yet."""
+    month = month or date.today().strftime("%Y-%m")
+    return round(con.execute("SELECT COALESCE(SUM(hours),0) h FROM coach_days WHERE coach_id=? AND day LIKE ? "
+                             "AND day<=? AND confirmed_at IS NULL",
+                             (coach_id, month + "%", date.today().isoformat())).fetchone()["h"], 2)
+
+
 def coach_month_cost(con, coach, month=None):
     """What an active coach costs this month: monthly = fixed; session = sessions x rate.
     Nothing is charged for months before the coach joined."""
@@ -1326,21 +1629,23 @@ def coach_month_cost(con, coach, month=None):
         return 0
     if coach["salary_type"] == "session":
         return coach_month_sessions(con, coach["id"], month) * (coach["salary_amount"] or 0)
+    if coach["salary_type"] == "hour":      # confirmed hours only: unconfirmed scheduled hours pay nothing
+        return round(coach_month_hours(con, coach["id"], month) * (coach["salary_amount"] or 0), 3)
     return coach["salary_amount"] or 0
 
 
-_HAS_RECURRING = []
+_HAS_RECURRING = set()
 
 
 def _has_recurring(con):
-    if _HAS_RECURRING:                     # the schema doesn't change while the app runs
+    if _ACAD.get() in _HAS_RECURRING:      # the schema doesn't change while the app runs
         return True
     try:
         ok = "recurring" in _columns(con, "expenses")
     except Exception:
         return False
     if ok:
-        _HAS_RECURRING.append(True)
+        _HAS_RECURRING.add(_ACAD.get())
     return ok
 
 
@@ -1352,6 +1657,29 @@ def month_expense_rows(con, month=None, settings=None, projected=False):
       from its start date (projected=True counts the whole month's schedule).
     Each row also carries `unit`, `kind` and `sessions`."""
     month = month or date.today().strftime("%Y-%m")
+    rows = _month_expense_rows(con, month, settings, projected)
+    fee = cliq_fee(con, month, projected)
+    if fee:      # one synthetic line, so net cash = gross payments - fee exactly once
+        rows.append({"id": None, "date": month + "-01", "category": "cliq_fee", "amount": fee, "note": "",
+                     "unit": fee, "kind": EXP_ONCE, "sessions": 0, "recurring": 0, "fee_row": True})
+    return rows
+
+
+def cliq_fee(con, month, projected=False):
+    """JD kept by the bank on CliQ payments dated in `month` (amount - bank_amount; only dates up to today
+    unless projected). Derived, never stored."""
+    fees = _cached(con, "cliq_fees", lambda c: [(r["date"], r["amount"] - r["bank_amount"]) for r in c.execute(
+        "SELECT date, amount, bank_amount FROM payments WHERE bank_amount IS NOT NULL AND bank_amount<amount"
+    ).fetchall()])
+    if fees is None:
+        fees = [(r["date"], r["amount"] - r["bank_amount"]) for r in con.execute(
+            "SELECT date, amount, bank_amount FROM payments WHERE bank_amount IS NOT NULL AND bank_amount<amount "
+            "AND date LIKE ?", (month + "%",)).fetchall()]
+    today = today_str()
+    return round(sum(f for d, f in fees if d.startswith(month) and (projected or d <= today)), 3)
+
+
+def _month_expense_rows(con, month, settings, projected):
     if not _has_recurring(con):
         return [dict(r, unit=r["amount"], kind=EXP_ONCE, sessions=0)
                 for r in con.execute("SELECT * FROM expenses WHERE date LIKE ?", (month + "%",)).fetchall()]
@@ -1832,7 +2160,7 @@ def weekly_report(con, start=None, settings=None):
     return rep
 
 
-def month_report(con, month=None, settings=None):
+def month_report(con, month=None, settings=None, active_count=None):
     """Month-end close: money in/out, every coach's days and salary still to hand
     over, attendance, players, and who still owes money."""
     settings = settings or get_settings()
@@ -1872,7 +2200,7 @@ def month_report(con, month=None, settings=None):
            "sessions": month_sessions(month, settings), "cancelled": cancelled,
            "present": p, "absent": ab, "trials": att["tr"] or 0,
            "rate": round(p * 100 / (p + ab)) if (p + ab) else None, "groups": groups,
-           "active_players": con.execute("SELECT COUNT(*) c FROM players WHERE status='active'").fetchone()["c"],
+           "active_players": active_count,
            "new_players": con.execute("SELECT COUNT(*) c FROM players WHERE join_date BETWEEN ? AND ? "
                                       "AND status!='pending'", (a, b)).fetchone()["c"],
            "owed": owed}
@@ -1895,13 +2223,14 @@ def month_report(con, month=None, settings=None):
 def backup_db(force=False):
     """Copy academy.db to backups/academy-YYYY-MM-DD.db; keep last 30.
     On Supabase the database is backed up by Supabase itself."""
-    if is_postgres() or not os.path.exists(DB_PATH):
+    if is_postgres() or not os.path.exists(sqlite_path()):
         return None
     os.makedirs(BACKUP_DIR, exist_ok=True)
-    target = os.path.join(BACKUP_DIR, f"academy-{today_str()}.db")
+    stem = "academy" if _ACAD.get() == "amman" else _ACAD.get()
+    target = os.path.join(BACKUP_DIR, f"{stem}-{today_str()}.db")
     if force or not os.path.exists(target):
-        shutil.copy2(DB_PATH, target)
-    files = sorted(f for f in os.listdir(BACKUP_DIR) if f.startswith("academy-") and f.endswith(".db"))
+        shutil.copy2(sqlite_path(), target)
+    files = sorted(f for f in os.listdir(BACKUP_DIR) if f.startswith(stem + "-") and f.endswith(".db"))
     for old in files[:-30]:
         os.remove(os.path.join(BACKUP_DIR, old))
     return target

@@ -1,0 +1,460 @@
+# -*- coding: utf-8 -*-
+"""WhatsApp Cloud API (Wolves academy only): one approved template message per player of a group,
+cost shown first, confirm token bound to the preview. No chatbot. See docs/WHATSAPP.md.
+
+Credentials come from env vars (WA_ACCESS_TOKEN, WA_PHONE_NUMBER_ID, WA_WABA_ID, META_APP_ID, META_APP_SECRET,
+WA_VERIFY_TOKEN, WA_ES_CONFIG_ID, WA_GRAPH_VERSION) or from the embedded-signup token stored in settings.
+Without a token + phone number id the DryRunProvider is used (logs only)."""
+import hashlib
+import hmac
+import json
+import logging
+import os
+import re
+import secrets
+import sys
+import time
+from datetime import datetime
+import urllib.error
+import urllib.parse
+import urllib.request
+
+from flask import abort, jsonify, redirect, render_template, request, url_for
+from itsdangerous import BadSignature, URLSafeTimedSerializer
+
+import database as db
+import security
+
+log = logging.getLogger("whatsapp")
+
+ACADEMY = "wolves"
+# USD per delivered message, Jordan (Rest of Middle East market). Update when Meta changes the rate card.
+RATES = {"utility": 0.0091, "marketing": 0.0392}
+MAX_RECIPIENTS = 150          # per send (a send runs inside one web request)
+SEND_DELAY = 0.05             # seconds between API calls (about 20 msg/s, far under Meta's default limit)
+CONFIRM_MAX_AGE = 1800        # seconds the preview stays confirmable
+FIELDS = ("player_name", "group_name", "session_time")
+GRAPH = "https://graph.facebook.com"
+RANK = {"queued": 0, "sent": 1, "delivered": 2, "read": 3}
+
+SCHEMA = """-- rev 1
+CREATE TABLE IF NOT EXISTS wa_sends (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    nonce TEXT UNIQUE,
+    group_id INTEGER, group_name TEXT DEFAULT '',
+    template_name TEXT NOT NULL, language TEXT DEFAULT '', category TEXT DEFAULT 'utility',
+    rate REAL DEFAULT 0, recipients INTEGER DEFAULT 0, sent INTEGER DEFAULT 0, failed INTEGER DEFAULT 0,
+    skipped INTEGER DEFAULT 0, est_cost REAL DEFAULT 0,
+    status TEXT DEFAULT 'sending', provider TEXT DEFAULT '', created_by TEXT DEFAULT '', created_at TEXT
+);
+CREATE TABLE IF NOT EXISTS wa_send_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    send_id INTEGER NOT NULL REFERENCES wa_sends(id),
+    player_id INTEGER, player_name TEXT DEFAULT '', phone TEXT DEFAULT '',
+    status TEXT DEFAULT 'queued', reason TEXT DEFAULT '', provider_msg_id TEXT DEFAULT '', updated_at TEXT
+);
+"""
+
+
+def _migrate(con):
+    if "wa_opt_out" not in db._columns(con, "players"):
+        con.execute("ALTER TABLE players ADD COLUMN wa_opt_out INTEGER DEFAULT 0")
+
+
+# ---------------- numbers, parameters, cost ----------------
+
+def _now():
+    return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
+def to_e164(phone):
+    """Jordan mobile -> '9627XXXXXXXX' (digits, E.164 without '+'), or None. 07/7/962/00962 forms accepted."""
+    p = re.sub(r"\D", "", phone or "")
+    if p.startswith("00"):
+        p = p[2:]
+    if len(p) == 9 and p.startswith("7"):
+        p = "962" + p
+    elif len(p) == 10 and p.startswith("07"):
+        p = "962" + p[1:]
+    return p if re.fullmatch(r"9627[789]\d{7}", p) else None
+
+
+def clean_param(text, cap=60):
+    """Meta rejects newlines, tabs and 4+ consecutive spaces in template parameters; empty is rejected too."""
+    s = re.sub(r"[\r\n\t]+", " ", str(text or ""))
+    s = re.sub(r" {2,}", " ", s).strip()[:cap].strip()
+    return s or "-"
+
+
+def cost(category, n):
+    rate = RATES.get(category, RATES["marketing"])
+    return {"rate": rate, "total": round(rate * n, 4)}
+
+
+# ---------------- providers ----------------
+
+def _http(method, url, token=None, body=None):
+    """(status, json) using only urllib. Errors come back as a status, never an exception; tokens are never logged."""
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(url, data=data, method=method)
+    if data is not None:
+        req.add_header("Content-Type", "application/json")
+    if token:
+        req.add_header("Authorization", "Bearer " + token)
+    try:
+        with urllib.request.urlopen(req, timeout=15) as r:
+            raw, code = r.read(), r.status
+    except urllib.error.HTTPError as e:
+        raw, code = e.read(), e.code
+    except Exception as e:  # noqa: BLE001 - network down, DNS, timeout
+        return 0, {"error": {"message": type(e).__name__}}
+    try:
+        return code, json.loads(raw or b"{}")
+    except ValueError:
+        return code, {}
+
+
+class WhatsAppProvider:
+    name = ""
+
+    def send_template(self, to, template, language, params):
+        """-> (ok, provider_message_id, error_text)"""
+        raise NotImplementedError
+
+
+class DryRunProvider(WhatsAppProvider):
+    name = "dry-run"
+
+    def send_template(self, to, template, language, params):
+        log.info("[wa dry-run] template=%s lang=%s to=***%s params=%d", template, language, to[-3:], len(params))
+        mid = "dry_" + hashlib.sha1(f"{to}|{template}|{language}|{'|'.join(params)}".encode()).hexdigest()[:16]
+        return True, mid, ""
+
+
+class CloudApiProvider(WhatsAppProvider):
+    name = "cloud-api"
+
+    def __init__(self, phone_number_id, token, version):
+        self.phone_number_id, self.token, self.version = phone_number_id, token, version
+
+    def send_template(self, to, template, language, params):
+        body = {"messaging_product": "whatsapp", "recipient_type": "individual", "to": to, "type": "template",
+                "template": {"name": template, "language": {"code": language},
+                             "components": [{"type": "body",
+                                             "parameters": [{"type": "text", "text": p} for p in params]}]
+                             if params else []}}
+        code, js = _http("POST", f"{GRAPH}/{self.version}/{self.phone_number_id}/messages", self.token, body)
+        msgs = js.get("messages") or []
+        if 200 <= code < 300 and msgs:
+            return True, str(msgs[0].get("id", "")), ""
+        err = js.get("error") or {}
+        return False, "", f"{err.get('code', code)}: {str(err.get('message', 'error'))[:160]}"
+
+
+def credentials():
+    """(token, phone_number_id, waba_id) from env first, then the embedded-signup values in settings."""
+    st = db.get_settings()
+    return (os.environ.get("WA_ACCESS_TOKEN") or st.get("wa_token") or "",
+            os.environ.get("WA_PHONE_NUMBER_ID") or st.get("wa_phone_id") or "",
+            os.environ.get("WA_WABA_ID") or st.get("wa_waba_id") or "")
+
+
+def get_provider():
+    token, pid, _ = credentials()
+    if token and pid:
+        return CloudApiProvider(pid, token, os.environ.get("WA_GRAPH_VERSION", "v21.0"))
+    return DryRunProvider()
+
+
+# ---------------- recipients ----------------
+
+def templates():
+    return [t for t in db.get_settings().get("wa_templates", []) if isinstance(t, dict)]
+
+
+def find_template(name):
+    return next((t for t in templates() if t.get("name") == name), None)
+
+
+def recipients(con, gid):
+    """-> (send, skipped). send = [{ids, names, phone}] one entry per distinct number; skipped = [{id, name, reason}]."""
+    g = con.execute("SELECT * FROM groups WHERE id=?", (gid,)).fetchone()
+    if not g:
+        return [], []
+    by_phone, skipped = {}, []
+    for p in con.execute("SELECT * FROM players WHERE status='active' ORDER BY full_name").fetchall():
+        if int(gid) not in db.player_group_ids(p):
+            continue
+        if p["wa_opt_out"]:
+            skipped.append({"id": p["id"], "name": p["full_name"], "reason": "opt_out"})
+            continue
+        phone = next((n for n in (to_e164(p[k]) for k in ("guardian_phone", "phone", "parent2_phone")) if n), None)
+        if not phone:
+            skipped.append({"id": p["id"], "name": p["full_name"], "reason": "no_valid_number"})
+        elif phone in by_phone:
+            by_phone[phone]["ids"].append(p["id"])
+            by_phone[phone]["names"].append(p["full_name"])
+            skipped.append({"id": p["id"], "name": p["full_name"], "reason": "shared_number"})
+        else:
+            by_phone[phone] = {"ids": [p["id"]], "names": [p["full_name"]], "phone": phone}
+    return list(by_phone.values()), skipped
+
+
+def params_for(tpl, r, g):
+    lang_ar = str(tpl.get("language", "")).startswith("ar")
+    vals = {"player_name": " / ".join(r["names"]),
+            "group_name": g["name_ar" if lang_ar else "name_en"] or g["name_en"] or g["name_ar"],
+            "session_time": db.slots_label(db.group_slots(g), "ar" if lang_ar else "en")}
+    return [clean_param(vals.get(f, "")) for f in tpl.get("params", [])]
+
+
+def _stamp(app):
+    return app.config["WA_SIGNER"]
+
+
+def preview_token(app, gid, tpl_name, recs):
+    h = hashlib.sha1(",".join(r["phone"] for r in recs).encode()).hexdigest()
+    return _stamp(app).dumps({"g": int(gid), "t": tpl_name, "n": len(recs), "h": h, "k": secrets.token_hex(8)})
+
+
+def token_ok(app, token, gid, tpl_name, recs):
+    try:
+        d = _stamp(app).loads(token or "", max_age=CONFIRM_MAX_AGE)
+    except BadSignature:
+        return None
+    h = hashlib.sha1(",".join(r["phone"] for r in recs).encode()).hexdigest()
+    return d["k"] if (d["g"], d["t"], d["n"], d["h"]) == (int(gid), tpl_name, len(recs), h) else None
+
+
+# ---------------- routes ----------------
+
+def register(app):
+    m = sys.modules[app.import_name]
+    require_role, jordan_wa_number = m.require_role, m.jordan_wa_number  # noqa: F841 - shared helpers of app.py
+    app.config["WA_SIGNER"] = URLSafeTimedSerializer(app.secret_key, salt="wa-send-confirm")
+    db.register_feature(SCHEMA, _migrate)
+
+    def wolves_only():
+        if db.current_academy() != ACADEMY:
+            abort(404)
+
+    @app.context_processor
+    def _wa_nav():
+        return {"wa_enabled": db.current_academy() == ACADEMY}
+
+    def _groups(con):
+        return con.execute("SELECT * FROM groups ORDER BY id").fetchall()
+
+    @app.route("/whatsapp")
+    @require_role("admin")
+    def wa_home():
+        wolves_only()
+        token, pid, waba = credentials()
+        con = db.get_db()
+        try:
+            opted = con.execute("SELECT id, full_name FROM players WHERE wa_opt_out=1 ORDER BY full_name").fetchall()
+            groups = _groups(con)
+        finally:
+            con.close()
+        return render_template(
+            "whatsapp.html", tpls=templates(), groups=groups, opted=opted, rates=RATES, fields=FIELDS,
+            mode=get_provider().name, last4=token[-4:] if token else "", phone_id=pid, waba=waba,
+            app_id=os.environ.get("META_APP_ID", ""), es_config=os.environ.get("WA_ES_CONFIG_ID", ""),
+            graph_version=os.environ.get("WA_GRAPH_VERSION", "v21.0"), saved=request.args.get("saved"))
+
+    @app.route("/whatsapp/templates", methods=["POST"])
+    @require_role("admin")
+    def wa_templates_save():
+        wolves_only()
+        out, seen = [], set()
+        for n, lang, cat, ps in zip(request.form.getlist("name"), request.form.getlist("language"),
+                                    request.form.getlist("category"), request.form.getlist("params")):
+            n, lang = n.strip(), lang.strip()
+            if not n:
+                continue
+            fields = [f.strip() for f in ps.split(",") if f.strip()]
+            if (not re.fullmatch(r"[a-z0-9_]{1,100}", n) or not re.fullmatch(r"[a-z]{2,3}(_[A-Z]{2})?", lang)
+                    or cat not in RATES or any(f not in FIELDS for f in fields) or n in seen or len(out) >= 20):
+                return jsonify({"error": "invalid template", "name": n}), 400
+            seen.add(n)
+            out.append({"name": n, "language": lang, "category": cat, "params": fields})
+        st = db.get_settings()
+        st["wa_templates"] = out
+        db.save_settings(st)
+        return redirect(url_for("wa_home", saved=1))
+
+    @app.route("/whatsapp/optout", methods=["POST"])
+    @require_role("admin")
+    def wa_optout():
+        wolves_only()
+        con = db.get_db()
+        try:
+            con.execute("UPDATE players SET wa_opt_out=? WHERE id=?",
+                        (1 if request.form.get("out") == "1" else 0, request.form.get("player_id", type=int)))
+            con.commit()
+        finally:
+            con.close()
+        return redirect(security.safe_local(request.form.get("next"), "/whatsapp"))
+
+    @app.route("/whatsapp/preview", methods=["POST"])
+    @require_role("admin")
+    def wa_preview():
+        wolves_only()
+        gid, tpl = request.form.get("group_id", type=int), find_template(request.form.get("template", ""))
+        con = db.get_db()
+        try:
+            g = con.execute("SELECT * FROM groups WHERE id=?", (gid,)).fetchone() if gid else None
+            if not g or not tpl:
+                abort(400)
+            send, skipped = recipients(con, gid)
+        finally:
+            con.close()
+        capped = len(send) > MAX_RECIPIENTS
+        c = cost(tpl["category"], len(send))
+        return render_template(
+            "wa_preview.html", g=g, tpl=tpl, send=send, skipped=skipped, capped=capped, max_n=MAX_RECIPIENTS,
+            rate=c["rate"], total=c["total"], mode=get_provider().name,
+            token=preview_token(app, gid, tpl["name"], send) if send and not capped else "",
+            sample=params_for(tpl, send[0], g) if send else [])
+
+    @app.route("/whatsapp/send", methods=["POST"])
+    @require_role("admin")
+    def wa_send():
+        wolves_only()
+        gid, tpl = request.form.get("group_id", type=int), find_template(request.form.get("template", ""))
+        con = db.get_db()
+        try:
+            g = con.execute("SELECT * FROM groups WHERE id=?", (gid,)).fetchone() if gid else None
+            if not g or not tpl:
+                abort(400)
+            send, skipped = recipients(con, gid)
+            nonce = token_ok(app, request.form.get("confirm", ""), gid, tpl["name"], send)
+            if not nonce or not send or len(send) > MAX_RECIPIENTS:
+                return jsonify({"error": "confirmation missing, expired or the recipient list changed; "
+                                         "review the cost preview again"}), 400
+            provider = get_provider()
+            c = cost(tpl["category"], len(send))
+            try:
+                with db.atomic(con):                     # send row + every item, or nothing
+                    cur = con.execute(
+                        "INSERT INTO wa_sends (nonce, group_id, group_name, template_name, language, category, rate, "
+                        "recipients, skipped, provider, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                        (nonce, gid, g["name_en"] or g["name_ar"], tpl["name"], tpl["language"], tpl["category"],
+                         c["rate"], len(send), len(skipped), provider.name, m.marker(), _now()))
+                    sid = cur.lastrowid
+                    for r in send:
+                        con.execute("INSERT INTO wa_send_items (send_id, player_id, player_name, phone, status, updated_at) "
+                                    "VALUES (?,?,?,?,?,?)", (sid, r["ids"][0], " / ".join(r["names"]), r["phone"], "queued", _now()))
+                    for s in skipped:
+                        con.execute("INSERT INTO wa_send_items (send_id, player_id, player_name, status, reason, updated_at) "
+                                    "VALUES (?,?,?,?,?,?)", (sid, s["id"], s["name"], "skipped", s["reason"], _now()))
+            except Exception:  # noqa: BLE001 - UNIQUE(nonce): this confirmation was already used
+                return jsonify({"error": "this send was already confirmed"}), 409
+            by_phone = {r["phone"]: r for r in send}
+            queued = [i["phone"] for i in con.execute(
+                "SELECT phone FROM wa_send_items WHERE send_id=? AND status='queued' ORDER BY id", (sid,)).fetchall()]
+            sent = failed = 0
+            for r in (by_phone[ph] for ph in queued):   # only items still queued, never a sent one twice
+                try:
+                    ok, mid, err = provider.send_template(r["phone"], tpl["name"], tpl["language"], params_for(tpl, r, g))
+                except Exception as e:  # noqa: BLE001 - one bad recipient never stops the rest
+                    ok, mid, err = False, "", type(e).__name__
+                con.execute("UPDATE wa_send_items SET status=?, reason=?, provider_msg_id=?, updated_at=? "
+                            "WHERE send_id=? AND phone=? AND status='queued'",
+                            ("sent" if ok else "failed", err, mid, _now(), sid, r["phone"]))
+                con.commit()
+                sent, failed = sent + ok, failed + (not ok)
+                if SEND_DELAY:
+                    time.sleep(SEND_DELAY)
+            con.execute("UPDATE wa_sends SET sent=?, failed=?, est_cost=?, status='done' WHERE id=?",
+                        (sent, failed, round(sent * c["rate"], 4), sid))
+            con.commit()
+        finally:
+            con.close()
+        return redirect(url_for("wa_history_one", sid=sid))
+
+    @app.route("/whatsapp/history")
+    @require_role("admin")
+    def wa_history():
+        wolves_only()
+        con = db.get_db()
+        try:
+            rows = con.execute("SELECT * FROM wa_sends ORDER BY id DESC LIMIT 200").fetchall()
+        finally:
+            con.close()
+        return render_template("wa_history.html", sends=rows, send=None, items=[])
+
+    @app.route("/whatsapp/history/<int:sid>")
+    @require_role("admin")
+    def wa_history_one(sid):
+        wolves_only()
+        con = db.get_db()
+        try:
+            s = con.execute("SELECT * FROM wa_sends WHERE id=?", (sid,)).fetchone()
+            if not s:
+                abort(404)
+            items = con.execute("SELECT * FROM wa_send_items WHERE send_id=? ORDER BY id", (sid,)).fetchall()
+        finally:
+            con.close()
+        return render_template("wa_history.html", sends=[], send=s, items=items)
+
+    # ---- embedded signup (Tech Provider): the browser hands us a one-time code, we exchange it server-side ----
+    @app.route("/whatsapp/signup", methods=["POST"])
+    @require_role("admin")
+    def wa_signup():
+        wolves_only()
+        code = (request.form.get("code") or "").strip()
+        pid, waba = (request.form.get(k, "").strip() for k in ("phone_number_id", "waba_id"))
+        app_id, secret = os.environ.get("META_APP_ID", ""), os.environ.get("META_APP_SECRET", "")
+        if not (code and app_id and secret) or not pid.isdigit() or not waba.isdigit():
+            return jsonify({"error": "missing code, ids or server configuration"}), 400
+        ver = os.environ.get("WA_GRAPH_VERSION", "v21.0")
+        q = urllib.parse.urlencode({"client_id": app_id, "client_secret": secret, "code": code})
+        status, js = _http("GET", f"{GRAPH}/{ver}/oauth/access_token?{q}")
+        token = js.get("access_token") if status == 200 else None
+        if not token:
+            return jsonify({"error": "code exchange failed"}), 502
+        sub, _ = _http("POST", f"{GRAPH}/{ver}/{waba}/subscribed_apps", token)   # webhook subscription, best effort
+        st = db.get_settings()
+        st.update(wa_token=token, wa_phone_id=pid, wa_waba_id=waba)
+        db.save_settings(st)
+        return jsonify({"ok": True, "last4": token[-4:], "subscribed": sub == 200})
+
+    # ---- Meta webhook: no session, always the Wolves store ----
+    @app.route("/whatsapp/webhook", methods=["GET", "POST"])
+    def wa_webhook():
+        if request.method == "GET":
+            want = os.environ.get("WA_VERIFY_TOKEN", "")
+            if want and request.args.get("hub.mode") == "subscribe" and security.same(request.args.get("hub.verify_token"), want):
+                return request.args.get("hub.challenge", ""), 200, {"Content-Type": "text/plain"}
+            return "forbidden", 403
+        secret = os.environ.get("META_APP_SECRET", "")
+        sig = request.headers.get("X-Hub-Signature-256", "")
+        good = "sha256=" + hmac.new(secret.encode(), request.get_data(), hashlib.sha256).hexdigest()
+        if not secret or not hmac.compare_digest(sig.encode(), good.encode()):
+            return "forbidden", 403
+        with db.use_academy(ACADEMY):
+            apply_statuses(request.get_json(silent=True) or {})
+        return "ok", 200
+
+
+def apply_statuses(payload):
+    """Status callbacks -> wa_send_items. Never moves backwards (read stays read); failed always wins."""
+    con = db.get_db()
+    try:
+        for entry in payload.get("entry", []):
+            for ch in entry.get("changes", []):
+                for st in (ch.get("value") or {}).get("statuses", []):
+                    mid, new = st.get("id"), st.get("status")
+                    row = con.execute("SELECT id, status FROM wa_send_items WHERE provider_msg_id=?", (mid,)).fetchone() if mid else None
+                    if not row:
+                        continue
+                    if new == "failed":
+                        err = (st.get("errors") or [{}])[0]
+                        con.execute("UPDATE wa_send_items SET status='failed', reason=?, updated_at=? WHERE id=?",
+                                    (f"{err.get('code', '')}: {str(err.get('title', ''))[:120]}", _now(), row["id"]))
+                    elif new in RANK and RANK[new] > RANK.get(row["status"], 0):
+                        con.execute("UPDATE wa_send_items SET status=?, updated_at=? WHERE id=?", (new, _now(), row["id"]))
+        con.commit()
+    finally:
+        con.close()

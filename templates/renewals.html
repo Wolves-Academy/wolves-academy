@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% from "_ui.html" import money, dmon %}
+{% block title %}{{ t('rn_title') }}{% endblock %}
+{% block content %}
+<div class="stack max-w-[900px]">
+  <div class="min-w-0">
+    <h1 class="h-page">{{ t('rn_title') }}</h1>
+    <div class="sub mt-1">{{ t('rn_sub', n=lapse_days) }}</div>
+  </div>
+
+  <div class="chips" role="tablist">
+    <a href="/renewals?tab=due" class="da-tab {{ 'on' if tab == 'due' }}">{{ t('rn_tab_due') }}<span class="n num">{{ counts.due }}</span></a>
+    <a href="/renewals?tab=active" class="da-tab {{ 'on' if tab == 'active' }}">{{ t('rn_tab_active') }}<span class="n num">{{ counts.active }}</span></a>
+    <a href="/renewals?tab=none" class="da-tab {{ 'on' if tab == 'none' }}">{{ t('rn_tab_none') }}</a>
+  </div>
+  {% if tab == 'none' %}<div class="sub">{{ t('rn_none_hint', n=lapse_days) }}</div>{% endif %}
+
+  <section class="sheet">
+    {% if total is not none %}<div class="sheet-hd"><span class="meta num">{{ t('rn_total', n=total) }}</span></div>{% endif %}
+    <div class="rows">
+      {% for r in rows %}
+      <div class="row stack-sm">
+        <a href="/players/{{ r.id }}" class="flex-1 min-w-0">
+          <div class="flex items-center gap-2">
+            <span class="font-bold truncate">{{ r.name }}</span>
+            {% if r.frozen %}<span class="tag tag-mute">{{ t('rn_frozen') }}</span>{% endif %}
+            {% if r.is_left %}<span class="tag tag-mute">{{ t('rn_left_tag') }}</span>{% endif %}
+            {% if r.starts %}<span class="tag tag-acc">{{ t('rn_starts', d=dmon(r.starts, lang)) }}</span>{% endif %}
+          </div>
+          <div class="sub mt-1 num">
+            {% if tab == 'active' and r.expiry is defined %}{{ t('rn_left_of', n=r.left, t=r.total) }} · {{ t('rn_ends', d=dmon(r.expiry, lang)) }} ({{ r.days_left }})
+            {% elif tab == 'active' %}{{ t('rn_frozen') }}
+            {% elif r.expiry is defined %}{{ t('rn_ended_ago', d=r.days_ago) }} · {{ dmon(r.expiry, lang) }}
+            {% else %}{{ t('rn_never') }}{% endif %}
+            {% if r.package %} · {{ r.package }}{% endif %}{% if r.group %} · {{ r.group }}{% endif %}
+          </div>
+        </a>
+        <div class="end">
+          {% if r.wa %}<a href="{{ r.wa }}" target="_blank" rel="noopener" class="btn btn-line btn-sm btn-icon" title="{{ t('rn_remind') }}" aria-label="{{ t('rn_remind') }}">{{ icon('whatsapp','w-4 h-4') }}</a>{% endif %}
+          {% if tab != 'active' %}<a href="/players/{{ r.id }}#renew" class="btn btn-ink btn-sm">{{ t('renew') }}</a>{% endif %}
+        </div>
+      </div>
+      {% else %}<div class="empty">{{ t('rn_empty_' ~ tab) }}</div>{% endfor %}
+    </div>
+    {% if total is not none and total > per %}
+    <div class="sheet-hd ledger-rule">
+      {% if page > 0 %}<a class="btn btn-line btn-sm" href="/renewals?tab={{ tab }}&page={{ page - 1 }}">{{ t('rn_prev') }}</a>{% endif %}
+      {% if (page + 1) * per < total %}<a class="btn btn-line btn-sm ms-auto" href="/renewals?tab={{ tab }}&page={{ page + 1 }}">{{ t('rn_next') }}</a>{% endif %}
+    </div>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

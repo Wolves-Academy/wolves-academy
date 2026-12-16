@@ -1,0 +1,43 @@
+# -*- coding: utf-8 -*-
+"""Two-academy core strings: academy picker, intake, login throttle."""
+
+EN = {
+    "too_many_tries": "Too many wrong codes. Wait 15 minutes and try again.",
+    "x_pick_academy": "Academy",
+    "x_amman": "Amman Academy", "x_wolves": "Wolves Academy", "x_intake": "Intake",
+    "x_amman_sub": "Group training", "x_wolves_sub": "Private sessions, Ma'arif",
+    "x_intake_sub": "Add players and trials",
+    "x_intake_title": "Add a player or trial",
+    "x_intake_note": "You can add people to either academy. You cannot see or change anything else.",
+    "x_kind_player": "Player", "x_kind_trial": "Trial",
+    "x_full_name": "Full name", "x_phone": "Guardian phone", "x_birth": "Date of birth", "x_gender": "Gender",
+    "x_male": "Male", "x_female": "Female", "x_group": "Group (optional)",
+    "x_source": "How did they hear about us", "x_referred": "Referred by (player name)",
+    "x_src_instagram": "Instagram", "x_src_friend": "Friend or family", "x_src_school": "School",
+    "x_src_walk_in": "Walked in", "x_src_whatsapp": "WhatsApp", "x_src_other": "Other",
+    "x_save": "Add", "x_saved": "Added. Waiting for the academy admin to approve.",
+    "x_intake_invalid": "Enter a full name and a phone number.",
+    "x_intake_dup": "This name already exists in that academy.",
+    "x_signout": "Sign out",
+    "x_default_pin": "The default PIN is disabled online. Set AMMAN_ADMIN_PIN / WOLVES_ADMIN_PIN on the host.",
+}
+AR = {
+    "too_many_tries": "محاولات خاطئة كثيرة. استنى 15 دقيقة وجرّب.",
+    "x_pick_academy": "الأكاديمية",
+    "x_amman": "أكاديمية عمّان", "x_wolves": "أكاديمية وولفز", "x_intake": "التسجيل",
+    "x_amman_sub": "تدريب مجموعات", "x_wolves_sub": "جلسات خاصة، المعارف",
+    "x_intake_sub": "إضافة لاعبين وتجارب",
+    "x_intake_title": "إضافة لاعب أو تجربة",
+    "x_intake_note": "بتقدر تضيف لأي أكاديمية. ما بتقدر تشوف أو تعدّل أي إشي ثاني.",
+    "x_kind_player": "لاعب", "x_kind_trial": "تجربة",
+    "x_full_name": "الاسم الكامل", "x_phone": "رقم ولي الأمر", "x_birth": "تاريخ الميلاد", "x_gender": "الجنس",
+    "x_male": "ذكر", "x_female": "أنثى", "x_group": "المجموعة (اختياري)",
+    "x_source": "كيف سمعتوا عنا", "x_referred": "مين رشّحه (اسم لاعب)",
+    "x_src_instagram": "انستغرام", "x_src_friend": "صديق أو قريب", "x_src_school": "المدرسة",
+    "x_src_walk_in": "جا بنفسه", "x_src_whatsapp": "واتساب", "x_src_other": "غير ذلك",
+    "x_save": "إضافة", "x_saved": "انضاف. بانتظار موافقة مدير الأكاديمية.",
+    "x_intake_invalid": "اكتب الاسم الكامل ورقم الهاتف.",
+    "x_intake_dup": "هذا الاسم موجود بنفس الأكاديمية.",
+    "x_signout": "تسجيل خروج",
+    "x_default_pin": "الرقم الافتراضي معطّل على الإنترنت. حدّد AMMAN_ADMIN_PIN / WOLVES_ADMIN_PIN على السيرفر.",
+}

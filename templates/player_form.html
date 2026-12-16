@@ -90,6 +90,8 @@
       </div>
     </section>
 
+    {% if academy.model == 'private' %}{% include 'wops/_form.html' %}{% endif %}
+
     <section class="sheet">
       <div class="sheet-hd"><h2 class="h-sec">{{ t('status') }}</h2></div>
       <div class="sheet-bd grid gap-4 sm:grid-cols-2 items-end">
@@ -114,10 +116,10 @@
         <label class="check !py-0 font-bold"><input type="checkbox" name="create_sub" id="createSub" checked> {{ t('start_subscription') }}</label>
       </div>
       <div id="subFields" class="sheet-bd grid gap-4">
-        {% if settings.bundles %}
+        {% if pkgs() %}
         <div class="chips" role="group" aria-label="{{ t('bundle') }}">
-          {% for b in settings.bundles %}
-          <button type="button" class="da-tab bundle-opt {{ 'on' if loop.first }}" data-price="{{ b.price }}" data-sessions="{{ b.sessions }}">
+          {% for b in pkgs() %}
+          <button type="button" class="da-tab bundle-opt {{ 'on' if loop.first }}" data-price="{{ b.price }}" data-sessions="{{ b.sessions }}" data-pid="{{ b.id }}">
             {{ b.name_ar if lang == 'ar' else b.name_en }}<span class="n num">{{ b.sessions }} · {{ b.price }} JD</span></button>
           {% endfor %}
         </div>
@@ -125,17 +127,22 @@
         <div class="grid gap-4 grid-cols-2 sm:grid-cols-4">
           <label class="field"><span class="label">{{ t('p_price') }}</span>
             <input id="subPrice" name="sub_price" type="number" step="0.5" min="0" class="inp num"
-                   value="{{ settings.bundles[0].price if settings.bundles else settings.monthly_price }}"></label>
+                   value="{{ pkgs()[0].price if pkgs() else settings.monthly_price }}"></label>
           <label class="field"><span class="label">{{ t('p_paid_now') }}</span>
             <input id="subPaid" name="sub_paid" type="number" step="0.5" min="0" class="inp num"
-                   value="{{ settings.bundles[0].price if settings.bundles else settings.monthly_price }}"></label>
+                   value="{{ pkgs()[0].price if pkgs() else settings.monthly_price }}"></label>
           <label class="field"><span class="label">{{ t('sessions_count') }}</span>
             <input id="subSessions" name="sub_sessions" type="number" min="1" class="inp num"
-                   value="{{ settings.bundles[0].sessions if settings.bundles else settings.sessions_per_month }}"></label>
+                   value="{{ pkgs()[0].sessions if pkgs() else settings.sessions_per_month }}"></label>
           <label class="field"><span class="label">{{ t('method') }}</span>
             <select name="sub_method" class="inp">
               <option value="cash">{{ t('cash') }}</option><option value="cliq">{{ t('cliq') }}</option><option value="other">{{ t('other') }}</option>
             </select></label>
+          <label class="field col-span-2 sm:col-span-4 hidden" data-cliq-method="select[name=sub_method]" data-cliq-amount="#subPaid" data-fee-text="{{ t('cq_fee_text') }}" data-bad="{{ t('cq_bank_bad') }}">
+            <span class="label">{{ t('cq_bank_amount') }}</span>
+            <input name="sub_bank" type="number" step="0.001" min="0" class="inp num" placeholder="{{ t('cq_bank_ph') }}">
+            <span data-feeout class="sub num"></span></label>
+          <input type="hidden" name="sub_package" value="">
           <label class="field col-span-1 sm:col-span-2"><span class="label">{{ t('p_start_date') }}</span>
             <input id="subStart" name="sub_start" type="date" value="{{ today }}" class="inp num"></label>
           <label class="field col-span-1 sm:col-span-2"><span class="label">{{ t('p_pay_date') }}</span>

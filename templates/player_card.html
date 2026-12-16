@@ -144,6 +144,10 @@
                   <option value="other" {% if pay.method=='other' %}selected{% endif %}>{{ t('other') }}</option>
                 </select></label>
               <label class="field"><span class="label">{{ t('date') }}</span><input name="date" type="date" value="{{ pay.date }}" class="inp inp-sm num"></label>
+              <label class="field col-span-3 {{ '' if pay.method == 'cliq' else 'hidden' }}" data-cliq-method="select[name=method]" data-cliq-amount="input[name=amount]" data-fee-text="{{ t('cq_fee_text') }}" data-bad="{{ t('cq_bank_bad') }}">
+                <span class="label">{{ t('cq_bank_amount') }}</span>
+                <input name="bank_amount" type="number" step="0.001" min="0" value="{{ pay.bank_amount if pay.bank_amount is not none else '' }}" class="inp inp-sm num" placeholder="{{ t('cq_bank_ph') }}">
+                <span data-feeout class="sub num"></span></label>
               <label class="field col-span-3"><span class="label">{{ t('note') }}</span><input name="note" value="{{ pay.note }}" class="inp inp-sm"></label>
               <button class="btn btn-ink btn-sm col-span-3">{{ t('save') }}</button>
             </form>
@@ -212,6 +216,8 @@
       </div>
     </section>
 
+    {% if academy.model == 'private' %}{% include 'wops/_card.html' %}{% endif %}
+
     <!-- freezes -->
     <section class="sheet">
       <div class="sheet-hd"><h2 class="h-sec">{{ t('p_freezes') }}</h2></div>
@@ -254,21 +260,21 @@
     <div class="panel-hd"><h3 id="renewTitle">{{ t('renew_title') }}</h3>
       <button onclick="closeSheet('renewSheet')" class="btn btn-line btn-sm btn-icon ms-auto" aria-label="{{ t('close') }}">{{ icon('x','w-4 h-4') }}</button></div>
     <div class="panel-bd grid gap-4">
-      {% if settings.bundles %}
+      {% if pkgs() %}
       <div class="chips" role="group" aria-label="{{ t('bundle') }}">
-        {% for b in settings.bundles %}
-        <button type="button" class="da-tab bundle-opt {{ 'on' if loop.first }}" data-price="{{ b.price }}" data-sessions="{{ b.sessions }}">
+        {% for b in pkgs() %}
+        <button type="button" class="da-tab bundle-opt {{ 'on' if loop.first }}" data-price="{{ b.price }}" data-sessions="{{ b.sessions }}" data-pid="{{ b.id }}">
           {{ b.name_ar if lang == 'ar' else b.name_en }}<span class="n num">{{ b.sessions }} · {{ b.price }} JD</span></button>
         {% endfor %}
       </div>
       {% endif %}
       <div class="grid grid-cols-3 gap-3">
         <label class="field"><span class="label">{{ t('p_price') }}</span>
-          <input id="rPrice" type="number" step="0.5" min="0" class="inp num" value="{{ settings.bundles[0].price if settings.bundles else settings.monthly_price }}"></label>
+          <input id="rPrice" type="number" step="0.5" min="0" class="inp num" value="{{ pkgs()[0].price if pkgs() else settings.monthly_price }}"></label>
         <label class="field"><span class="label">{{ t('p_paid_now') }}</span>
-          <input id="rPaid" type="number" step="0.5" min="0" class="inp num" value="{{ settings.bundles[0].price if settings.bundles else settings.monthly_price }}"></label>
+          <input id="rPaid" type="number" step="0.5" min="0" class="inp num" value="{{ pkgs()[0].price if pkgs() else settings.monthly_price }}"></label>
         <label class="field"><span class="label">{{ t('sessions_count') }}</span>
-          <input id="rSessions" type="number" min="1" class="inp num" value="{{ settings.bundles[0].sessions if settings.bundles else settings.sessions_per_month }}"></label>
+          <input id="rSessions" type="number" min="1" class="inp num" value="{{ pkgs()[0].sessions if pkgs() else settings.sessions_per_month }}"></label>
       </div>
       <div class="grid grid-cols-2 gap-3">
         <label class="field"><span class="label">{{ t('p_start_date') }}</span>
@@ -278,6 +284,10 @@
       </div>
       <label class="field"><span class="label">{{ t('method') }}</span>
         <select id="rMethod" class="inp"><option value="cash">{{ t('cash') }}</option><option value="cliq">{{ t('cliq') }}</option><option value="other">{{ t('other') }}</option></select></label>
+      <label class="field hidden" data-cliq-method="#rMethod" data-cliq-amount="#rPaid" data-fee-text="{{ t('cq_fee_text') }}" data-bad="{{ t('cq_bank_bad') }}">
+        <span class="label">{{ t('cq_bank_amount') }}</span>
+        <input id="rBank" type="number" step="0.001" min="0" class="inp num" placeholder="{{ t('cq_bank_ph') }}">
+        <span data-feeout class="sub num"></span></label>
       <div class="sheet px-3 py-2.5 text-[13.5px] grid gap-1" style="background:rgb(var(--sheet-2))">
         <div id="rPreview" class="num font-semibold"></div>
         <div id="rBack" class="text-warn hidden">{{ t('p_backdated') }}</div>
@@ -305,6 +315,10 @@
           <input id="pDate" type="date" class="inp num" value="{{ today }}" max="{{ today }}"></label>
         <label class="field"><span class="label">{{ t('method') }}</span>
           <select id="pMethod" class="inp"><option value="cash">{{ t('cash') }}</option><option value="cliq">{{ t('cliq') }}</option><option value="other">{{ t('other') }}</option></select></label>
+        <label class="field hidden" data-cliq-method="#pMethod" data-cliq-amount="#pAmount" data-fee-text="{{ t('cq_fee_text') }}" data-bad="{{ t('cq_bank_bad') }}">
+        <span class="label">{{ t('cq_bank_amount') }}</span>
+        <input id="pBank" type="number" step="0.001" min="0" class="inp num" placeholder="{{ t('cq_bank_ph') }}">
+        <span data-feeout class="sub num"></span></label>
         <label class="field"><span class="label">{{ t('note') }}</span><input id="pNote" class="inp"></label>
       </div>
       <div class="flex gap-2">
@@ -403,7 +417,8 @@ async function renew() {
     const d = await post(`/api/players/${PID}/renew`, {
       price: isNaN(price) ? null : price, amount: isNaN(paid) ? 0 : paid,
       sessions_total: parseInt($('rSessions').value) || null, method: $('rMethod').value,
-      start_date: $('rStart').value, pay_date: $('rPayDate').value });
+      start_date: $('rStart').value, pay_date: $('rPayDate').value,
+      package_id: window.PKG || null, bank_amount: $('rBank').value || null });
     closeSheet('renewSheet');
     toast(d.receipt_no ? T.renewed + d.receipt_no : T.saved);
     setTimeout(() => location.replace(location.pathname), 900);
@@ -414,7 +429,7 @@ async function pay() {
   if (!(amount > 0)) { toast(T.amount); return; }
   $('pGo').disabled = true;
   try {
-    const d = await post(`/api/players/${PID}/pay`, {amount, pay_date: $('pDate').value, method: $('pMethod').value, note: $('pNote').value});
+    const d = await post(`/api/players/${PID}/pay`, {amount, pay_date: $('pDate').value, method: $('pMethod').value, note: $('pNote').value, bank_amount: $('pBank').value || null});
     closeSheet('paySheet'); toast(T.paid + d.receipt_no);
     setTimeout(() => location.reload(), 900);
   } catch (e) { toast(T.err); $('pGo').disabled = false; }

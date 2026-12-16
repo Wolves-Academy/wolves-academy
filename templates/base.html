@@ -4,14 +4,15 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#EEF0F3" id="themeColor">
-<title>{% block title %}Wolves Sports Academy{% endblock %} · Wolves Sports Academy</title>
+<title>{% block title %}{{ academy.name_en }}{% endblock %} · {{ academy.name_en }}</title>
 <link rel="icon" type="image/png" href="/static/icon-192.png">
+<meta name="academy" content="{{ academy_slug }}">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="Wolves">
+<meta name="apple-mobile-web-app-title" content="{{ academy.name_en.split(' ')[0] }}">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <!-- fonts load without holding up the first paint (system font shows until they arrive) -->
@@ -20,7 +21,7 @@
   // theme before paint: saved choice, else the device setting
   (function(){ var t; try{ t=localStorage.getItem('theme'); }catch(e){}
     if(t!=='light' && t!=='dark'){ t = (window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light'; }
-    document.documentElement.setAttribute('data-theme', t); })();
+    document.documentElement.setAttribute('data-theme', t); document.documentElement.setAttribute('data-academy','{{ academy_slug }}'); })();
 </script>
 <style>
   /* ===== Platinum scoresheet, tokens (RGB triplets for Tailwind alpha) ===== */
@@ -296,6 +297,7 @@
   }
   @media print { .topbar, .rail, .bottombar, .no-print { display:none !important; } main.page { margin:0; padding:0; } }
 </style>
+<link rel="stylesheet" href="/static/apple.css?v=1">
 {% block head %}{% endblock %}
 <!-- Tailwind, pre-built (see README "Styling"); after the app styles, same cascade as the old in-browser build -->
 <link rel="stylesheet" href="/static/app.css?v={{ ASSET_V }}">
@@ -304,7 +306,7 @@
 {% from "_icons.html" import icon %}
 {% from "_logo.html" import logo %}
 
-{% if role %}
+{% if role and role != 'intake' %}
 {% set NAV = [] %}
 {% if role == 'admin' %}
   {% set NAV = [('/dashboard','dashboard',t('nav_dashboard'), request.path=='/dashboard'),
@@ -313,24 +315,29 @@
                 ('/finance','wallet',t('nav_finance'), request.path.startswith('/finance') or request.path.startswith('/payments')),
                 ('/analytics','analytics',t('nav_analytics'), request.path.startswith('/analytics'))] %}
 {% else %}
-  {% set NAV = [('/attendance','attendance',t('nav_attendance'), request.path=='/attendance')] %}
+  {% set NAV = [('/portal','clock',t('x_cp_nav'), request.path.startswith('/portal')),
+                ('/attendance','attendance',t('nav_attendance'), request.path=='/attendance')] %}
 {% endif %}
 
 <!-- laptop: side rail -->
 <aside class="rail" aria-label="Main">
   <a href="/" class="brand flex flex-col items-start gap-2.5">
     {{ logo('w-[86px]') }}
-    <span class="wordmark">WOLVES SPORTS ACADEMY</span>
+    <span class="wordmark">{{ (academy.name_ar if lang == 'ar' else academy.name_en)|upper }}</span>
   </a>
   <nav class="flex flex-col gap-0.5">
     {% for href, ic, label, on in NAV %}
     <a href="{{ href }}" class="navlink {% if on %}active{% endif %}">{{ icon(ic,'w-[18px] h-[18px]') }}{{ label }}</a>
     {% endfor %}
     {% if role == 'admin' %}
+    {% if academy.model == 'private' %}<a href="/trials" class="navlink {% if request.path.startswith('/trials') %}active{% endif %}">{{ icon('users','w-[18px] h-[18px]') }}{{ t('wo_trials') }}</a>{% endif %}
     <a href="/coaches" class="navlink {% if request.path.startswith('/coaches') %}active{% endif %}">{{ icon('whistle','w-[18px] h-[18px]') }}{{ t('w_nav_coaches') }}</a>
     <a href="/reports/weekly" class="navlink {% if request.path.startswith('/reports') %}active{% endif %}">{{ icon('file','w-[18px] h-[18px]') }}{{ t('w_nav_reports') }}</a>
     <a href="/groups" class="navlink {% if request.path.startswith('/groups') %}active{% endif %}">{{ icon('grid','w-[18px] h-[18px]') }}{{ t('nav_groups') }}</a>
+    <a href="/renewals" class="navlink {% if request.path.startswith('/renewals') %}active{% endif %}">{{ icon('calendar','w-[18px] h-[18px]') }}{{ t('rn_nav') }}</a>
+    <a href="/packages" class="navlink {% if request.path.startswith('/packages') %}active{% endif %}">{{ icon('grid','w-[18px] h-[18px]') }}{{ t('pk_nav') }}</a>
     <a href="/events" class="navlink {% if request.path.startswith('/events') %}active{% endif %}">{{ icon('calendar','w-[18px] h-[18px]') }}{{ t('nav_events') }}</a>
+    {% if wa_enabled %}<a href="/whatsapp" class="navlink {% if request.path.startswith('/whatsapp') %}active{% endif %}">{{ icon('whatsapp','w-[18px] h-[18px]') }}{{ t('wa_nav') }}</a>{% endif %}
     <a href="/settings" class="navlink {% if request.path.startswith('/settings') %}active{% endif %}">{{ icon('settings','w-[18px] h-[18px]') }}{{ t('settings') }}</a>
     {% endif %}
   </nav>
@@ -346,10 +353,10 @@
 
 <!-- phone: top bar -->
 <header class="topbar">
-  <a href="/" class="flex items-center gap-2.5 min-w-0" aria-label="Wolves Sports Academy">
+  <a href="/" class="flex items-center gap-2.5 min-w-0" aria-label="{{ academy.name_en }}">
     {{ logo('w-[44px]') }}
     <span class="min-w-0 leading-none">
-      <span class="wordmark block whitespace-nowrap">WOLVES<span class="hidden sm:inline"> SPORTS ACADEMY</span></span>
+      <span class="wordmark block whitespace-nowrap">{{ (academy.name_ar if lang == 'ar' else academy.name_en)|upper }}</span>
       <span class="block text-[11px] text-faint mt-1">{% if role == 'coach' %}{{ coach_name or t('coach_mode') }} · {% endif %}<span class="num">{{ BUILD.split(' ')[0] }}</span></span>
     </span>
   </a>
@@ -365,9 +372,14 @@
         <a class="row" href="/reports/month">{{ icon('file','w-4 h-4') }}{{ t('w_month_report') }}</a>
         <a class="row" href="/coaches/checkin">{{ icon('qr','w-4 h-4') }}{{ t('w_ci_title') }}</a>
         <a class="row" href="/reports/weekly">{{ icon('file','w-4 h-4') }}{{ t('w_report_weekly') }}</a>
+        {% if academy.model == 'private' %}<a class="row" href="/trials">{{ icon('users','w-4 h-4') }}{{ t('wo_trials') }}</a>
+        <a class="row" href="/reports/referrals">{{ icon('file','w-4 h-4') }}{{ t('wo_referrals_report') }}</a>{% endif %}
         <a class="row" href="/reports/trials">{{ icon('file','w-4 h-4') }}{{ t('w_report_trials') }}</a>
         <a class="row" href="/groups">{{ icon('grid','w-4 h-4') }}{{ t('nav_groups') }}</a>
+        <a class="row" href="/renewals">{{ icon('calendar','w-4 h-4') }}{{ t('rn_nav') }}</a>
+        <a class="row" href="/packages">{{ icon('grid','w-4 h-4') }}{{ t('pk_nav') }}</a>
         <a class="row" href="/events">{{ icon('calendar','w-4 h-4') }}{{ t('nav_events') }}</a>
+        {% if wa_enabled %}<a class="row" href="/whatsapp">{{ icon('whatsapp','w-4 h-4') }}{{ t('wa_nav') }}</a>{% endif %}
         <a class="row" href="/settings">{{ icon('settings','w-4 h-4') }}{{ t('settings') }}</a>
         <a class="row" href="/payments">{{ icon('file','w-4 h-4') }}{{ t('nav_payments') }}</a>
         <a class="row" href="/qr">{{ icon('qr','w-4 h-4') }}{{ t('qr_link') }}</a>
@@ -385,7 +397,7 @@
 {% block content %}{% endblock %}
 </div></main>
 
-{% if role %}
+{% if role and role != 'intake' %}
 <!-- phone: bottom bar -->
 <nav class="bottombar" style="--n: {{ NAV|length }}" aria-label="Main">
   <div class="in">
@@ -466,7 +478,7 @@
   // tallies fill box by box (the scorer's pen)
   document.querySelectorAll('.tally-anim').forEach(t => t.querySelectorAll('i').forEach((b,i)=>b.style.setProperty('--i', i)));
 </script>
-{% if role %}
+{% if role and role != 'intake' %}
 <script>
 const Bot = {
   ready:false, suggestions:[],
@@ -532,6 +544,14 @@ const Bot = {
     </div>
   </div>
 </div>
+<script>
+/* every write carries the academy this tab was opened in; the server answers 409 if the session moved to the other one */
+(function(){var a=(document.querySelector('meta[name=academy]')||{}).content;if(!a)return;
+ var f=window.fetch;window.fetch=function(u,o){o=o||{};if(o.method&&o.method.toUpperCase()!=='GET'){o.headers=new Headers(o.headers||{});o.headers.set('X-Academy',a);}return f.call(this,u,o);};
+ document.addEventListener('submit',function(e){var fm=e.target;if(fm.method&&fm.method.toLowerCase()==='post'&&!fm.querySelector('[name=_academy]')){var i=document.createElement('input');i.type='hidden';i.name='_academy';i.value=a;fm.appendChild(i);}},true);})();
+</script>
+<script src="/static/f_money.js?v={{ ASSET_V }}"></script>
+<script src="/static/apple.js?v=1" defer></script>
 {% block scripts %}{% endblock %}
 </body>
 </html>

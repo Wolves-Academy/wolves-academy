@@ -9,6 +9,7 @@ import io
 import json
 import os
 import re
+import sys
 import subprocess
 import threading
 import time
@@ -16,10 +17,11 @@ import urllib.parse
 from datetime import date, datetime, timedelta
 from functools import wraps
 
-from flask import (Flask, abort, jsonify, redirect, render_template, request,
+from flask import (Flask, Response, abort, jsonify, redirect, render_template, request,
                    send_file, session, url_for)
 
 import database as db
+import security
 import excel_io
 import assistant as ai
 from i18n import translate
@@ -41,8 +43,22 @@ app = Flask(__name__)
 # only the server knows (the integration's JWT secret, or a hash of the database URL)
 app.secret_key = (os.environ.get("WSA_SECRET") or os.environ.get("SUPABASE_JWT_SECRET")
                   or (hashlib.sha256(("wsa:" + db._pg_url()).encode()).hexdigest() if db._pg_url() else None)
-                  or "wolves-sports-academy-local-secret-2026")
+                  or None)
+if not app.secret_key:
+    # laptop use: a random key kept in a gitignored file (never a constant in the public repo)
+    _kf = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".wsa_secret")
+    try:
+        app.secret_key = open(_kf).read().strip()
+    except OSError:
+        app.secret_key = ""
+    if len(app.secret_key) < 32:
+        app.secret_key = os.urandom(32).hex()
+        try:
+            open(_kf, "w").write(app.secret_key)
+        except OSError:
+            pass
 app.json.ensure_ascii = False
+security.init(app)
 
 # bump this string whenever the UI changes so you can confirm a fresh load
 BUILD = "v1 · 2026-10-21"
@@ -72,26 +88,24 @@ DAY_AR = {"Sunday": "الأحد", "Monday": "الاثنين", "Tuesday": "الث
 
 # ---------------- auth ----------------
 
-def is_local_request():
-    """True only for the laptop itself. Tunnel traffic arrives from 127.0.0.1 too,
-    so anything with Cloudflare headers or a non-local Host is treated as remote."""
-    if request.remote_addr not in ("127.0.0.1", "::1"):
-        return False
-    if request.headers.get("Cf-Connecting-Ip") or request.headers.get("Cf-Ray"):
-        return False
-    host = (request.host or "").split(":")[0]
-    return host in ("127.0.0.1", "localhost", "::1")
+is_local_request = security.is_local_request   # laptop only; never on Vercel or behind a proxy header
 
 
 def current_role():
     if is_local_request():
         return "admin"
     role = session.get("role")
+    if role == "intake":
+        return "intake"
     if role == "coach":
         # a coach whose profile was disabled or whose code changed is logged out
         con = db.get_db()
-        ok = con.execute("SELECT 1 FROM coaches WHERE id=? AND active=1 AND code=?",
-                         (session.get("coach_id"), session.get("coach_code"))).fetchone()
+        if session.get("pin_ver") is not None:     # coach portal session: ends when the PIN/link changes
+            ok = con.execute("SELECT 1 FROM coaches WHERE id=? AND active=1 AND portal_pin_hash IS NOT NULL "
+                             "AND pin_ver=?", (session.get("coach_id"), session.get("pin_ver"))).fetchone()
+        else:
+            ok = con.execute("SELECT 1 FROM coaches WHERE id=? AND active=1 AND code=?",
+                             (session.get("coach_id"), session.get("coach_code"))).fetchone()
         con.close()
         if not ok:
             session.clear()
@@ -121,9 +135,19 @@ def require_role(*roles):
     return deco
 
 
+def _back(default):
+    """The page the user came from, only when it is on this site."""
+    ref = urllib.parse.urlparse(request.referrer or "")
+    if ref.netloc == request.host:
+        return security.safe_local(ref.path + ("?" + ref.query if ref.query else ""), default)
+    return default
+
+
 @app.route("/healthz")
 def healthz():
     """Where the app runs vs where the database is, and one round trip's cost (no secrets)."""
+    if current_role() != "admin":
+        return jsonify({"ok": True})
     import time as _t
     con = db.get_db()
     ms = []
@@ -132,10 +156,8 @@ def healthz():
         con.execute("SELECT 1").fetchone()
         ms.append(round((_t.perf_counter() - t0) * 1000, 1))
     con.close()
-    host = urllib.parse.urlparse(db._pg_url()).hostname if db.is_postgres() else "sqlite"
-    import time as _t2
-    return jsonify({"app_region": os.environ.get("VERCEL_REGION", "local"), "db_host": host, "db_ms": ms,
-                    "now": datetime.now().isoformat(timespec="seconds"), "tz": _t2.tzname[0]})
+    return jsonify({"ok": True, "app_region": os.environ.get("VERCEL_REGION", "local"), "db_ms": ms,
+                    "academy": db.current_academy(), "now": datetime.now().isoformat(timespec="seconds")})
 
 
 @app.route("/sw.js")
@@ -149,33 +171,63 @@ def service_worker():
 
 @app.route("/manifest.webmanifest")
 def manifest():
-    return send_file(os.path.join(BASE_DIR, "static", "manifest.webmanifest"), mimetype="application/manifest+json")
+    with open(os.path.join(BASE_DIR, "static", "manifest.webmanifest"), encoding="utf-8") as f:
+        m = json.load(f)
+    a = db.academy_info()                 # the installed app carries the name of the academy you signed in to
+    m.update(name=a["name_en"], short_name=a["name_en"].split(" ")[0], id="/?a=" + db.current_academy(),
+             description="Players, attendance, coaches and money for " + a["name_en"] + ".")
+    return Response(json.dumps(m), mimetype="application/manifest+json")
 
 
 @app.route("/login", methods=["GET", "POST"])
 def login():
     error = None
+    chosen = request.values.get("academy")
+    chosen = chosen if chosen in ("amman", "wolves", "intake") else (session.get("academy") or "amman")
     if request.method == "POST":
         pin = (request.form.get("pin") or "").strip()
-        st = db.get_settings()
-        if pin == str(st.get("admin_pin")):
-            session["role"] = "admin"
-            session.permanent = True
-            return redirect(request.args.get("next") or url_for("dashboard"))
-        con = db.get_db()
-        coach = db.coach_by_code(con, pin)
-        if coach:
-            # every coach has a personal code, so each login is tracked by name
-            db.record_coach_login(con, coach["id"], request.headers.get("Cf-Connecting-Ip") or request.remote_addr)
-            con.close()
-            session.clear()
-            session.update(role="coach", coach_id=coach["id"], coach_code=coach["code"], coach_name=coach["name"])
-            session.permanent = True
-            nxt = request.args.get("next") or ""
-            return redirect(nxt if nxt.startswith("/checkin/") else url_for("attendance_page"))
-        con.close()
-        error = translate(current_lang(), "wrong_pin")
-    return render_template("login.html", error=error)
+        nxt = security.safe_local(request.args.get("next"), "")
+        store = "amman" if chosen == "intake" else chosen          # where failures are counted
+        if not security.attempt(store):
+            return render_template("login.html", error=translate(current_lang(), "too_many_tries"),
+                                   chosen=chosen), 429
+        if chosen == "intake":
+            if security.intake_code_ok(pin):
+                security.clear(store)
+                session.clear()
+                session.update(role="intake")
+                session.permanent = True
+                return redirect(url_for("intake_page"))
+        else:
+            with db.use_academy(chosen):
+                st = db.get_settings()
+                con = db.get_db()
+                try:
+                    is_admin = security.same(pin, st.get("admin_pin"))
+                    if is_admin and os.environ.get("VERCEL") and str(st.get("admin_pin")) in ("0000", "1234"):
+                        is_admin = False       # online, a default PIN never opens the admin screens
+                        error = translate(current_lang(), "x_default_pin")
+                    coach = None if is_admin else db.coach_by_code(con, pin)
+                    if coach:
+                        # every coach has a personal code, so each login is tracked by name
+                        db.record_coach_login(con, coach["id"], security.client_ip())
+                finally:
+                    con.close()
+            if is_admin:
+                security.clear(store)
+                session.clear()
+                session.update(role="admin", academy=chosen)
+                session.permanent = True
+                return redirect(nxt or url_for("dashboard"))
+            if coach:
+                security.clear(store)
+                session.clear()
+                session.update(role="coach", academy=chosen, coach_id=coach["id"], coach_code=coach["code"],
+                               coach_name=coach["name"])
+                session.permanent = True
+                return redirect(nxt if nxt.startswith("/checkin/") else url_for("attendance_page"))
+        error = error or translate(current_lang(), "wrong_pin")
+    return render_template("login.html", error=error, chosen=chosen)
 
 
 @app.route("/logout")
@@ -224,7 +276,7 @@ def current_lang():
 
 @app.route("/lang/<code>")
 def set_lang(code):
-    resp = redirect(request.referrer or url_for("home"))
+    resp = redirect(_back(url_for("home")))
     if code in ("en", "ar"):
         resp.set_cookie("lang", code, max_age=60 * 60 * 24 * 365)
     return resp
@@ -238,7 +290,8 @@ def inject_globals():
         "dir": "rtl" if lang == "ar" else "ltr",
         "t": lambda key, **kw: translate(lang, key, **kw),
         "wa_num": jordan_wa_number,
-        "BUILD": BUILD, "ASSET_V": ASSET_V,
+        "BUILD": BUILD, "ASSET_V": ASSET_V, "academy_slug": session.get("academy") or "",
+        "academy": db.academy_info(),
         "coach_name": session.get("coach_name") if current_role() == "coach" else None,
         "logo_svg_uri": LOGO_SVG_URI,
     }
@@ -350,14 +403,16 @@ def player_sub_info(con, player, settings=None):
             "needs_renewal": not upcoming and (prog["left"] <= 2 or prog["days_left"] <= 5)}
 
 
-def active_ids(con, settings):
-    """{player id: group id} of who is Active: frozen, or holding a package that has not ended.
-    Worked out from the calendar, not from the stored players.status='active'. Writes nothing."""
+def _standing(con):
+    import feat_renewals                    # one rule for "active": running package or frozen
+    return feat_renewals.standing(con, sys.modules[__name__])
+
+
+def _live_by_group(con, live):
     out = {}
-    for p in con.execute("SELECT id, group_id, status FROM players WHERE status NOT IN ('left','pending')").fetchall():
-        if p["status"] == "frozen" or any(db.sub_progress(con, s, settings)["active"]
-                                          for s in db._player_subs(con, p["id"])):
-            out[p["id"]] = p["group_id"]
+    for r in con.execute("SELECT id, group_id FROM players").fetchall():
+        if r["id"] in live:
+            out[r["group_id"]] = out.get(r["group_id"], 0) + 1
     return out
 
 
@@ -380,8 +435,9 @@ def dashboard():
     st = db.get_settings()
     month = date.today().strftime("%Y-%m")
     today = date.today().isoformat()
+    live = _standing(con)["live"]
+    recent = (date.today() - timedelta(days=90)).isoformat()
 
-    live = active_ids(con, st)
     kpis = {
         "active_players": len(live),
         "present_today": con.execute(
@@ -399,6 +455,8 @@ def dashboard():
         "WHERE p.status='active' ORDER BY p.full_name").fetchall()
     for p in players:
         info = player_sub_info(con, p, st)
+        if not info["active"] and (info["sub"] or {}).get("expiry_date", "") < recent:
+            continue                        # gone 3 months: the renewals "No subscription" list has them
         if info["needs_renewal"]:
             left = info["left"] if info["active"] else 0
             msg = render_template_msg(st["template_renewal"], p["full_name"], left, st["monthly_price"])
@@ -436,8 +494,8 @@ def dashboard():
     rev_chart = [{"d": r["m"], "v": r["s"]} for r in reversed(rev_rows)]
     grp_rows = con.execute(
         "SELECT id, name_ar n FROM groups").fetchall()
-    in_group = list(live.values())
-    grp_chart = [{"d": r["n"], "v": in_group.count(r["id"])} for r in grp_rows]
+    in_group = _live_by_group(con, live)
+    grp_chart = [{"d": r["n"], "v": in_group.get(r["id"], 0)} for r in grp_rows]
 
     # birthdays this month
     mm = date.today().strftime("%m")
@@ -477,6 +535,7 @@ def players_page():
     pkg = status if status in ("withpkg", "nopkg", "noprice") else ""   # package filters
     if pkg:
         status = "active"
+    standing_filter = not pkg and status in ("active", "inactive")   # by subscription, not the stored flag
     limit = max(60, min(5000, request.args.get("limit", type=int) or 60))   # long lists load 60 at a time
     school = request.args.get("school")            # None = any, "" = no school set
     if school == "__all":
@@ -499,18 +558,17 @@ def players_page():
     if gender:
         sql += " AND p.gender=?"
         args.append(gender)
-    by_subscription = status == "active" and not pkg
-    if status and not by_subscription:
+    if status and not standing_filter:
         sql += " AND p.status=?"
         args.append(status)
     sql += {"name": " ORDER BY p.full_name", "school": " ORDER BY COALESCE(NULLIF(p.school,''),'~'), p.full_name",
             "group": " ORDER BY g.id, p.full_name", "age": " ORDER BY p.birth_date DESC, p.full_name"}[sort]
     rows = con.execute(sql, args).fetchall()
+    live = _standing(con)["live"]
+    if standing_filter:
+        rows = [r for r in rows if (r["id"] in live) == (status == "active") and r["status"] != "pending"]
 
     st = db.get_settings()
-    live = active_ids(con, st)
-    if by_subscription:
-        rows = [r for r in rows if r["id"] in live]
     players = []
     whole = renewal or pkg     # these filters need every player's package; otherwise only the shown page
     for p in (rows if whole else rows[:limit]):
@@ -530,7 +588,8 @@ def players_page():
         "SELECT group_id, COUNT(*) c FROM players WHERE status IN ('active','frozen','pending') GROUP BY group_id")}
     status_counts = {r["status"]: r["c"] for r in con.execute(
         "SELECT status, COUNT(*) c FROM players GROUP BY status")}
-    status_counts["all"] = sum(status_counts.get(k, 0) for k in ("active", "frozen", "pending", "left"))
+    everyone = sum(status_counts.values())
+    status_counts["inactive"] = everyone - status_counts.get("pending", 0) - len(live)
     status_counts["active"] = len(live)
     # schools with player counts, for the school filter / sorting
     schools = con.execute("SELECT COALESCE(school,'') s, COUNT(*) c FROM players WHERE status IN ('active','frozen','pending') "
@@ -678,6 +737,8 @@ def player_form(pid=None):
             error = translate(current_lang(), "w_name_required")
         elif db.find_duplicate_player(con, full, exclude_id=pid):
             error = translate(current_lang(), "dup_player").replace("{n}", full)
+        elif db.academy_info()["model"] == "private" and __import__("feat_wolves_ops").form_error(f, player):
+            error = translate(current_lang(), "wo_source_required")
         else:
             group_id, slots = _schedule_from_form(con, f)
             new_status = f.get("status") or "active"
@@ -697,6 +758,8 @@ def player_form(pid=None):
                 con.execute(f"UPDATE players SET {', '.join(c + '=?' for c in cols.split(','))} WHERE id=?",
                             vals + (pid,))
                 con.commit()
+                if db.academy_info()["model"] == "private":
+                    __import__("feat_wolves_ops").save_form_fields(con, pid, f)
                 if new_status == "frozen" and old_status != "frozen":
                     db.freeze_player(con, pid)
                 elif old_status == "frozen" and new_status != "frozen":
@@ -709,18 +772,25 @@ def player_form(pid=None):
             cur = con.execute(f"INSERT INTO players ({cols}) VALUES ({','.join('?' * len(vals))})", vals)
             con.commit()
             new_id = cur.lastrowid
+            if db.academy_info()["model"] == "private":
+                __import__("feat_wolves_ops").save_form_fields(con, new_id, f)
             if new_status == "frozen":
                 db.freeze_player(con, new_id)
             # a new player normally means they just paid, start their subscription
             if f.get("create_sub"):
-                db.create_subscription(
-                    con, new_id,
-                    f.get("sub_start") or f.get("join_date") or date.today().isoformat(),
-                    price=(f.get("sub_price") or None),
-                    sessions_total=(f.get("sub_sessions") or None),
-                    method=(f.get("sub_method") or "cash"),
-                    amount=(f.get("sub_paid") if f.get("sub_paid") not in (None, "") else (f.get("sub_price") or None)),
-                    pay_date=_iso(f.get("sub_pay_date")))
+                try:
+                    db.create_subscription(
+                        con, new_id,
+                        f.get("sub_start") or f.get("join_date") or date.today().isoformat(),
+                        price=(f.get("sub_price") or None),
+                        sessions_total=(f.get("sub_sessions") or None),
+                        method=(f.get("sub_method") or "cash"),
+                        amount=(f.get("sub_paid") if f.get("sub_paid") not in (None, "") else (f.get("sub_price") or None)),
+                        pay_date=_iso(f.get("sub_pay_date")), package_id=f.get("sub_package"),
+                        bank_amount=f.get("sub_bank"))
+                except ValueError:       # bad bank amount: the player is saved, finish the package on the card
+                    con.close()
+                    return redirect(url_for("player_card", pid=new_id) + "#renew")
             con.close()
             return redirect(url_for("player_card", pid=new_id))
     groups = con.execute("SELECT * FROM groups").fetchall()
@@ -880,12 +950,17 @@ def api_renew(pid):
     data = request.get_json(force=True)
     con = db.get_db()
     start = _iso(data.get("start_date")) or date.today().isoformat()
-    sub_id, receipt = db.create_subscription(
-        con, pid, start,
-        price=data.get("price"), amount=data.get("amount"),
-        sessions_total=data.get("sessions_total"),
-        method=data.get("method", "cash"), note=data.get("note", ""),
-        pay_date=_iso(data.get("pay_date")))
+    try:
+        sub_id, receipt = db.create_subscription(
+            con, pid, start,
+            price=data.get("price"), amount=data.get("amount"),
+            sessions_total=data.get("sessions_total"),
+            method=data.get("method", "cash"), note=data.get("note", ""),
+            pay_date=_iso(data.get("pay_date")), package_id=data.get("package_id"),
+            bank_amount=data.get("bank_amount"))
+    except ValueError:
+        con.close()
+        return jsonify({"error": "bank_amount"}), 400
     sub = con.execute("SELECT expiry_date FROM subscriptions WHERE id=?", (sub_id,)).fetchone()
     con.close()
     return jsonify({"ok": True, "subscription_id": sub_id, "receipt_no": receipt,
@@ -904,8 +979,13 @@ def api_pay(pid):
     if amount <= 0:
         return jsonify({"error": "amount"}), 400
     con = db.get_db()
-    receipt = db.add_payment(con, pid, amount, _iso(data.get("pay_date")),
-                             data.get("method", "cash"), (data.get("note") or "").strip())
+    try:
+        receipt = db.add_payment(con, pid, amount, _iso(data.get("pay_date")),
+                                 data.get("method", "cash"), (data.get("note") or "").strip(),
+                                 bank_amount=data.get("bank_amount"))
+    except ValueError:
+        con.close()
+        return jsonify({"error": "bank_amount"}), 400
     bal = db.player_balance(con, pid)
     con.close()
     return jsonify({"ok": True, "receipt_no": receipt, "balance": bal})
@@ -1055,12 +1135,17 @@ def payment_edit(pay_id):
         method = (f.get("method") or pay["method"]).strip()
         pdate = (f.get("date") or pay["date"]).strip()
         note = (f.get("note") if f.get("note") is not None else pay["note"]).strip()
-        con.execute("UPDATE payments SET amount=?, method=?, date=?, note=? WHERE id=?",
-                    (amount, method, pdate, note, pay_id))
+        try:   # CliQ: what reached the bank (blank = the same as amount); other methods clear it
+            bank = db.norm_bank(amount, method, f["bank_amount"] if "bank_amount" in f else pay["bank_amount"])
+        except ValueError:
+            con.close()
+            return jsonify({"error": "bank_amount"}), 400
+        con.execute("UPDATE payments SET amount=?, method=?, date=?, note=?, bank_amount=? WHERE id=?",
+                    (amount, method, pdate, note, bank, pay_id))
         con.commit()
     pid = pay["player_id"] if pay else None
     con.close()
-    return redirect(request.form.get("back") or (url_for("player_card", pid=pid) if pid else url_for("payments_page")))
+    return redirect(security.safe_local(request.form.get("back")) if request.form.get("back") else (url_for("player_card", pid=pid) if pid else url_for("payments_page")))
 
 
 @app.route("/payments/<int:pay_id>/delete", methods=["POST"])
@@ -1072,7 +1157,7 @@ def payment_delete(pay_id):
     con.execute("DELETE FROM payments WHERE id=?", (pay_id,))
     con.commit()
     con.close()
-    return redirect(request.form.get("back") or (url_for("player_card", pid=pid) if pid else url_for("payments_page")))
+    return redirect(security.safe_local(request.form.get("back")) if request.form.get("back") else (url_for("player_card", pid=pid) if pid else url_for("payments_page")))
 
 
 @app.route("/settings/reset-finance", methods=["POST"])
@@ -1190,6 +1275,13 @@ def api_attendance_list():
         if _off_sheet(con, p, st, p["id"] in marks):
             continue
         out.append(_tile(con, p, st, marks.get(p["id"])))
+    if db.academy_info()["model"] == "private":          # booked make-ups sit on that day's sheet
+        have = {t["id"] for t in out}
+        for m in con.execute("SELECT player_id FROM makeups WHERE group_id=? AND makeup_date=? "
+                             "AND status IN ('booked','done')", (gid, sdate)).fetchall():
+            mp = con.execute("SELECT * FROM players WHERE id=? AND status!='left'", (m["player_id"],)).fetchone()
+            if mp and mp["id"] not in have:
+                out.append({**_tile(con, mp, st, marks.get(mp["id"])), "makeup": True})
     con.close()
     return jsonify({"players": out, "frozen": frozen, "date": sdate, "training": _group_trains(g, sdate, st)})
 
@@ -1563,13 +1655,13 @@ def groups_save():
                     "VALUES (?,?,?,?,?,?,?,?,?)", vals)
     con.commit()
     con.close()
-    return redirect(f.get("back") or url_for("groups_page"))
+    return redirect(security.safe_local(f.get("back"), url_for("groups_page")))
 
 
 @app.route("/groups/<int:gid>/delete", methods=["POST"])
 @require_role("admin")
 def groups_delete(gid):
-    back = request.form.get("back") or url_for("groups_page")
+    back = security.safe_local(request.form.get("back"), url_for("groups_page"))
     con = db.get_db()
     count = con.execute("SELECT COUNT(*) c FROM players WHERE group_id=?", (gid,)).fetchone()["c"]
     if count > 0:
@@ -1639,13 +1731,13 @@ def groups_page():
 # ---------------- assistant (fake AI) ----------------
 
 @app.route("/api/assistant/suggestions")
-@require_role("admin", "coach")
+@require_role("admin")
 def api_assistant_suggestions():
     return jsonify({"suggestions": ai.SUGGESTIONS.get(current_lang(), ai.SUGGESTIONS["en"])})
 
 
 @app.route("/api/assistant", methods=["POST"])
-@require_role("admin", "coach")
+@require_role("admin")
 def api_assistant():
     q = (request.get_json(force=True).get("q") or "").strip()
     lang = current_lang()
@@ -1673,8 +1765,10 @@ def analytics_page():
     month = today.strftime("%Y-%m")
     prev_month = (today.replace(day=1) - timedelta(days=1)).strftime("%Y-%m")
 
-    total_players = con.execute("SELECT COUNT(*) c FROM players WHERE status IN ('active','frozen')").fetchone()["c"]
-    active = con.execute("SELECT COUNT(*) c FROM players WHERE status='active'").fetchone()["c"]
+    live = _standing(con)["live"]
+    total_players = con.execute("SELECT COUNT(*) c FROM players WHERE status NOT IN ('pending','left')").fetchone()["c"]
+    active = len(live)
+    in_group = _live_by_group(con, live)
     rate = db.month_attendance_rate(con, month)
     prev_rate = db.month_attendance_rate(con, prev_month)
     rev = con.execute("SELECT COALESCE(SUM(amount),0) s FROM payments WHERE date LIKE ?", (month + "%",)).fetchone()["s"]
@@ -1696,8 +1790,7 @@ def analytics_page():
         gr = con.execute(
             "SELECT SUM(status='present') p, SUM(status='absent') a FROM attendance WHERE group_id=?",
             (g["gid"],)).fetchone()
-        cnt = con.execute("SELECT COUNT(*) c FROM players WHERE group_id=? AND status='active'",
-                          (g["gid"],)).fetchone()["c"]
+        cnt = in_group.get(g["gid"], 0)
         att = round(gr["p"]*100/(gr["p"]+gr["a"])) if (gr["p"] and (gr["p"]+gr["a"])) else 0
         grp_chart.append({"d": g["n"], "players": cnt, "rate": att})
 
@@ -1709,7 +1802,9 @@ def analytics_page():
 
     # at-risk: active players whose attendance rate < 50% (min 3 sessions)
     at_risk = []
-    for p in con.execute("SELECT * FROM players WHERE status='active'").fetchall():
+    for p in con.execute("SELECT * FROM players").fetchall():
+        if p["id"] not in live:
+            continue
         s = db.attendance_rate(con, p["id"])
         if s["rate"] is not None and s["total"] >= 3 and s["rate"] < 50:
             at_risk.append({"id": p["id"], "name": p["full_name"], "rate": s["rate"]})
@@ -1822,7 +1917,8 @@ def finance_page():
     owed = with_owed_wa(db.money_owed(con, st))
     balance = db.cash_balance(con, st)
     weekly = db.weekly_cash(con, 8, st)
-    fixed_monthly = db.month_salaries(con, month) + db.month_expense_total(con, month, st, projected=True)
+    fixed_monthly = (db.month_salaries(con, month) + db.month_expense_total(con, month, st, projected=True)
+                     - db.cliq_fee(con, month, True))     # the bank fee follows revenue, it is not fixed
     runway = round(balance / fixed_monthly, 1) if fixed_monthly > 0 and balance > 0 else None
     sessions_held = db.month_sessions(month, st)
     salaries_owed = db.salaries_unpaid(con)
@@ -1836,6 +1932,8 @@ def finance_page():
                         "sessions": db.coach_month_sessions(con, c["id"], month),
                         "cost": db.coach_month_cost(con, c, month),
                         "salary": db.salary_status(con, c, month),
+                        "hours": db.coach_month_hours(con, c["id"], month),
+                        "unconfirmed": db.coach_unconfirmed_hours(con, c["id"], month),
                         "payouts": con.execute("SELECT * FROM salary_payouts WHERE coach_id=? AND month=? "
                                                "ORDER BY date", (c["id"], month)).fetchall(),
                         "present_today": bool(present_today)})
@@ -1863,7 +1961,7 @@ def finance_page():
 @require_role("admin")
 def coaches_save():
     f = request.form
-    back = f.get("back") or url_for("coaches_page")
+    back = security.safe_local(f.get("back"), url_for("coaches_page"))
     con = db.get_db()
     cid = f.get("id")
     # personal login code: 4-8 digits, unique, never the admin PIN; blank = generate
@@ -1901,6 +1999,7 @@ def coaches_page():
     for c in con.execute("SELECT * FROM coaches ORDER BY active DESC, name").fetchall():
         coaches.append({**dict(c), "days": db.coach_month_sessions(con, c["id"], month),
                         "salary": db.salary_status(con, c, month),
+                        "unconfirmed": db.coach_unconfirmed_hours(con, c["id"], month),
                         "today": con.execute("SELECT check_in FROM coach_attendance WHERE coach_id=? AND session_date=?",
                                              (c["id"], date.today().isoformat())).fetchone()})
     con.close()
@@ -1961,7 +2060,7 @@ def coach_checkin_page():
 @require_role("admin")
 def api_checkin_qr():
     con = db.get_db()
-    url = f"{coach_access_url()}/checkin/{db.new_checkin_token(con)}"
+    url = f"{coach_access_url()}/checkin/{db.new_checkin_token(con)}?a={db.current_academy()}"
     inn = _checked_in_today(con)
     con.close()
     return jsonify({"qr": _qr_svg_uri(url), "in": inn})
@@ -1976,13 +2075,16 @@ def coach_wa_checkin(cid):
     if not c or not c["phone"]:
         con.close()
         abort(404)
-    url = f"{coach_access_url()}/checkin/{db.new_checkin_token(con, cid)}"
+    url = f"{coach_access_url()}/checkin/{db.new_checkin_token(con, cid)}?a={db.current_academy()}"
     con.close()
     return redirect(wa_link(c["phone"], translate(current_lang(), "w_wa_checkin_msg", n=c["name"], u=url)))
 
 
 @app.route("/checkin/<token>", methods=["GET", "POST"])
 def checkin_link(token):
+    a = request.args.get("a")
+    if not session.get("academy") and a in db.ACADEMIES:
+        db.set_academy(a)                 # a coach opening the WhatsApp link has no session yet
     con = db.get_db()
     tok = db.checkin_token(con, token)
     if not tok:
@@ -2028,6 +2130,7 @@ def api_coach_me():
 def coaches_delete(cid):
     con = db.get_db()
     has_att = con.execute("SELECT 1 FROM coach_attendance WHERE coach_id=? LIMIT 1", (cid,)).fetchone() or \
+        con.execute("SELECT 1 FROM coach_days WHERE coach_id=? LIMIT 1", (cid,)).fetchone() or \
         con.execute("SELECT 1 FROM salary_payouts WHERE coach_id=? LIMIT 1", (cid,)).fetchone()
     if has_att:
         con.execute("UPDATE coaches SET active=0 WHERE id=?", (cid,))  # keep history
@@ -2101,7 +2204,7 @@ def expenses_session_log():
     con = db.get_db()
     db.log_session_costs(con, on, qty, st)
     con.close()
-    return redirect(f.get("back") or url_for("finance_page", month=on[:7]))
+    return redirect(security.safe_local(f.get("back"), url_for("finance_page", month=on[:7])))
 
 
 @app.route("/coaches/<int:cid>/present", methods=["POST"])
@@ -2122,7 +2225,7 @@ def coach_present(cid):
     con.commit()
     con.close()
     if request.form.get("back", "").startswith("/coaches/"):   # coach page form (add / remove a day)
-        return redirect(request.form["back"])
+        return redirect(security.safe_local(request.form["back"]))
     return jsonify({"ok": True, "present": present})
 
 
@@ -2174,7 +2277,7 @@ def expenses_stop(eid):
                 (_iso(request.form.get("date")) or date.today().isoformat(), eid))
     con.commit()
     con.close()
-    return redirect(request.referrer or url_for("finance_page"))
+    return redirect(_back(url_for("finance_page")))
 
 
 @app.route("/expenses/<int:eid>/resume", methods=["POST"])
@@ -2184,7 +2287,7 @@ def expenses_resume(eid):
     con.execute("UPDATE expenses SET end_date=NULL WHERE id=?", (eid,))
     con.commit()
     con.close()
-    return redirect(request.referrer or url_for("finance_page"))
+    return redirect(_back(url_for("finance_page")))
 
 
 @app.route("/expenses/<int:eid>/delete", methods=["POST"])
@@ -2194,7 +2297,7 @@ def expenses_delete(eid):
     con.execute("DELETE FROM expenses WHERE id=?", (eid,))
     con.commit()
     con.close()
-    return redirect(request.referrer or url_for("finance_page"))
+    return redirect(_back(url_for("finance_page")))
 
 
 @app.route("/expenses/copy", methods=["POST"])
@@ -2258,7 +2361,7 @@ def report_month():
     if not re.match(r"^\d{4}-\d{2}$", month):
         month = date.today().strftime("%Y-%m")
     con = db.get_db()
-    rep = db.month_report(con, month)
+    rep = db.month_report(con, month, active_count=len(_standing(con)["live"]))
     with_owed_wa(rep["owed"])
     con.close()
     first = date.fromisoformat(month + "-01")
@@ -2337,7 +2440,7 @@ def events_delete(eid):
 @require_role("admin")
 def export_all():
     con = db.get_db()
-    data = excel_io.export_all(con)
+    data = excel_io.export_all(con, len(_standing(con)["live"]))
     con.close()
     return send_file(io.BytesIO(data), as_attachment=True,
                      download_name=f"wolves-academy-{date.today().isoformat()}.xlsx",
@@ -2433,7 +2536,7 @@ def start_tunnel():
     threading.Thread(target=run, daemon=True).start()
 
 
-def _startup_error(e):
+def _startup_error(e, retry=True):
     """Readable reason on the page instead of a bare 500 (credentials hidden)."""
     if db._pg_url():
         try:  # the pool only says "timeout"; one direct attempt gives the real reason
@@ -2443,7 +2546,7 @@ def _startup_error(e):
             e = direct
     msg = re.sub(r"://[^@\s]*@", "://***@", f"{type(e).__name__}: {e}")
     msg = re.sub(r"password=\S+", "password=***", msg)
-    if not db._pg_url() and os.environ.get("VERCEL"):
+    if retry and not db._pg_url() and os.environ.get("VERCEL"):
         msg = "No database configured: set DATABASE_URL (Supabase Transaction pooler URI) in Vercel. " + msg
     print("[startup]", msg)
 
@@ -2454,7 +2557,7 @@ def _startup_error(e):
         # self-heal: a paused/restarting database comes back without a redeploy
         if not state["down"]:
             return None
-        if time.monotonic() - state["last_try"] > 10:
+        if retry and time.monotonic() - state["last_try"] > 10:
             state["last_try"] = time.monotonic()
             try:
                 db.init_db()
@@ -2468,9 +2571,115 @@ def _startup_error(e):
                 "<p>Fix the Vercel environment variables, then redeploy.</p>", 503)
 
 
+# ---------------- intake: the only cross-academy role (adds players / trials, nothing else) ----------------
+
+INTAKE_SOURCES = ("instagram", "friend", "school", "walk_in", "whatsapp", "other")
+
+
+@app.route("/intake")
+def intake_page():
+    if current_role() not in ("intake", "admin"):
+        return redirect(url_for("login", academy="intake"))
+    return render_template("intake.html", academies=db.ACADEMIES, sources=INTAKE_SOURCES)
+
+
+@app.route("/intake/groups")
+def intake_groups():
+    """Group names for the chosen academy only (id + name), nothing else."""
+    if current_role() != "intake" and current_role() != "admin":
+        return jsonify({"error": "auth"}), 401
+    slug = request.args.get("academy")
+    if slug not in db.ACADEMIES or (current_role() == "admin" and slug != db.current_academy()):
+        return jsonify({"error": "academy"}), 400
+    with db.use_academy(slug):
+        con = db.get_db()
+        try:
+            rows = con.execute("SELECT id, name_en, name_ar FROM groups ORDER BY id").fetchall()
+        finally:
+            con.close()
+    return jsonify({"groups": [{"id": r["id"], "name": r["name_en"] or r["name_ar"]} for r in rows]})
+
+
+def _clean(v, n):
+    return re.sub(r"[\x00-\x1f]", " ", (v or "").strip())[:n]
+
+
+@app.route("/intake/add", methods=["POST"])
+def intake_add():
+    if current_role() not in ("intake", "admin"):
+        return jsonify({"error": "auth"}), 401
+    f = request.form
+    slug = f.get("academy")
+    if slug not in db.ACADEMIES or (current_role() == "admin" and slug != db.current_academy()):
+        return jsonify({"error": "academy"}), 400      # an admin adds to their own academy only
+    kind = "trial" if f.get("kind") == "trial" else "player"
+    name = " ".join(_clean(f.get("full_name"), 80).split())
+    phone = re.sub(r"[^\d+]", "", f.get("phone") or "")[:16]
+    if len(name) < 2 or len(phone) < 7:
+        return jsonify({"error": "invalid", "msg": translate(current_lang(), "x_intake_invalid")}), 400
+    gender = "F" if f.get("gender") == "F" else "M"
+    birth = _iso(f.get("birth_date")) or ""
+    source = f.get("source") if f.get("source") in INTAKE_SOURCES else ""
+    referred = _clean(f.get("referred_by"), 80)
+    if kind == "trial" and slug == "wolves" and not source:
+        return jsonify({"error": "invalid", "msg": translate(current_lang(), "wo_source_required")}), 400
+    with db.use_academy(slug):
+        con = db.get_db()
+        try:
+            recent = con.execute("SELECT COUNT(*) c FROM players WHERE added_by='intake' AND join_date=?",
+                                 (db.today_str(),)).fetchone()["c"]
+            if recent >= 300:                                   # runaway script guard
+                return jsonify({"error": "limit"}), 429
+            if db.find_duplicate_player(con, name):
+                return jsonify({"error": "duplicate", "msg": translate(current_lang(), "x_intake_dup")}), 409
+            gid = f.get("group_id")
+            gid = int(gid) if gid and gid.isdigit() and con.execute(
+                "SELECT 1 FROM groups WHERE id=?", (int(gid),)).fetchone() else None
+            pid = db.add_pending_player(con, name, gid, guardian_phone=phone, gender=gender,
+                                        birth_date=birth, added_by="intake")
+            ref_id = None
+            if referred:
+                # exact (case-insensitive) match on an existing player links the referral count
+                hit = db.find_duplicate_player(con, referred)
+                ref_id = hit["id"] if hit else None
+            con.execute("UPDATE players SET lead=?, source=?, referred_by_id=?, referred_by_name=? WHERE id=?",
+                        ("trial" if kind == "trial" else "", source, ref_id, referred, pid))
+            con.commit()
+        finally:
+            con.close()
+    return jsonify({"ok": True, "id": pid, "academy": slug, "kind": kind})
+
+
+# feature modules (each owns its routes, tables, strings and tests): see docs/PLAN_TWO_ACADEMIES.md
+FEATURES = ["feat_packages", "feat_renewals", "feat_cliq", "feat_wolves_ops", "feat_coach_portal",
+            "feat_whatsapp", "feat_reports"]
+for _name in FEATURES:
+    try:
+        __import__(_name).register(app)
+    except ModuleNotFoundError as _e:
+        if _e.name != _name:
+            raise
+
 # idempotent, also covers WSGI hosting where __main__ never runs
+def _init_academy(slug):
+    try:
+        db.init_db(slug)
+    except Exception as e:  # noqa: BLE001 - one academy failing must not take the other down
+        if slug == "amman":
+            raise
+        print("[startup] wolves unavailable:", type(e).__name__)
+        _WOLVES_DOWN.append(str(e))
+
+
+_WOLVES_DOWN = []
+_PREVIEW_BLOCKED = os.environ.get("VERCEL_ENV") == "preview" and not os.environ.get("WSA_PREVIEW_DB_OK")
 try:
-    db.init_db()
+    if _PREVIEW_BLOCKED:
+        # a preview deploy must never migrate the production database by accident
+        raise RuntimeError("Preview deployments need their own database: set DATABASE_URL for the Preview "
+                           "environment only, then set WSA_PREVIEW_DB_OK=1 there.")
+    _init_academy("amman")             # the live academy first, then the new one
+    _init_academy("wolves")
     # moving databases: MIGRATE_FROM_URL = the old database; its data is copied in once,
     # while the new one is still empty. A failed copy blocks the app instead of running empty.
     if os.environ.get("MIGRATE_FROM_URL"):
@@ -2478,7 +2687,7 @@ try:
         if copied:
             print("[migrate] copied:", copied)
 except Exception as e:  # noqa: BLE001 - surfaced on every page until fixed
-    _startup_error(e)
+    _startup_error(e, retry=not _PREVIEW_BLOCKED)
 
 if __name__ == "__main__":
     db.backup_db()

@@ -10,6 +10,11 @@ import tempfile
 from datetime import date, timedelta
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# never let a test run against a real database: DROP SCHEMA below would wipe it
+_u = os.environ.get("DATABASE_URL", "")
+if _u and not any(h in _u for h in ("127.0.0.1", "localhost", "[::1]")) and not os.environ.get("WSA_TEST_DB_OK"):
+    sys.exit("REFUSED: DATABASE_URL is not local. Unset it, or set WSA_TEST_DB_OK=1 for a throwaway database.")
+
 sys.path.insert(0, ROOT)
 os.chdir(ROOT)
 import database as db  # noqa: E402
@@ -20,6 +25,7 @@ if db.is_postgres():
     # fresh Postgres schema for every gate (set DATABASE_URL to a THROWAWAY database only)
     import psycopg
     with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as _c:
+        _c.execute("DROP SCHEMA IF EXISTS wolves CASCADE")
         _c.execute("DROP SCHEMA public CASCADE")
         _c.execute("CREATE SCHEMA public")
 db.BACKUP_DIR = os.path.join(TMP, "b")
@@ -644,7 +650,112 @@ def gate_dupes():
     return "GATE_DUPES_OK"
 
 
-GATES = {"dupes": gate_dupes, "expired": gate_expired, "setup": gate_setup, "schedule": gate_schedule, "import": gate_import, "settings": gate_settings, "monthend": gate_monthend, "coaches": gate_coaches, "coachday": gate_coachday, "players": gate_players, "weekly": gate_weekly,
+# ---------------------------------------------------------------- two academies + security
+def _login(client, academy, pin, **kw):
+    return client.post("/login", data={"academy": academy, "pin": pin}, environ_base=REMOTE, **kw)
+
+
+def gate_tenancy():
+    os.environ["WSA_INTAKE_CODE"] = "777777"
+    with db.use_academy("amman"):
+        con = db.get_db()
+        a_pid = new_player(con, "Amman Kid")
+        con.execute("INSERT INTO coaches (name, salary_type, salary_amount, active, join_date, code) "
+                    "VALUES ('Coach Amman','monthly',100,1,?, '111222')", (iso(0),))
+        con.commit()
+        con.close()
+    with db.use_academy("wolves"):
+        con = db.get_db()
+        check(con.execute("SELECT COUNT(*) c FROM players").fetchone()["c"] == 0, "wolves starts empty")
+        w_pid = new_player(con, "Wolves Kid", gid=None)
+        con.close()
+    # an amman admin session sees amman data only
+    am = appmod.app.test_client()
+    r = _login(am, "amman", "0000")
+    check(r.status_code == 302, "amman admin login")
+    body = am.get("/players", environ_base=REMOTE).get_data(as_text=True)
+    check("Amman Kid" in body and "Wolves Kid" not in body, "amman list is amman only")
+    wo = appmod.app.test_client()
+    _login(wo, "wolves", "0000")
+    body = wo.get("/players", environ_base=REMOTE).get_data(as_text=True)
+    check("Wolves Kid" in body and "Amman Kid" not in body, "wolves list is wolves only")
+    # cookie of one academy cannot be pointed at the other by query/header/form
+    r = am.get(f"/players/{w_pid}?academy=wolves", headers={"X-Academy": "wolves"}, environ_base=REMOTE)
+    check(r.status_code in (200, 404) and "Wolves Kid" not in r.get_data(as_text=True), "no academy override")
+    # a coach code of amman does not open wolves
+    r = _login(appmod.app.test_client(), "wolves", "111222")
+    check(r.status_code == 200, "amman coach code refused by wolves")
+    # settings, receipts and caches are per academy
+    with db.use_academy("wolves"):
+        st = db.get_settings(); st["monthly_price"] = 999; db.save_settings(st)
+    with db.use_academy("amman"):
+        check(db.get_settings()["monthly_price"] != 999, "settings are per academy")
+    with db.use_academy("wolves"):
+        con = db.get_db(); pid = con.execute("SELECT id FROM players").fetchone()["id"]
+        db.create_subscription(con, pid, iso(0), price=50, sessions_total=8, amount=50)
+        rn = con.execute("SELECT receipt_no FROM payments").fetchone()["receipt_no"]; con.close()
+        check(rn.startswith("WF-"), "wolves receipt prefix " + rn)
+    # intake: adds to either academy, reaches nothing else
+    it = appmod.app.test_client()
+    check(_login(it, "intake", "000000").status_code == 200, "wrong intake code refused")
+    check(_login(it, "intake", "777777").status_code == 302, "intake login")
+    for slug, nm in (("amman", "Intake Amman"), ("wolves", "Intake Wolves")):
+        r = it.post("/intake/add", data={"academy": slug, "kind": "trial", "full_name": nm, "phone": "0791234567",
+                                         "source": "friend", "referred_by": "Wolves Kid"}, environ_base=REMOTE)
+        check(r.status_code == 200 and r.get_json().get("ok"), f"intake add {slug}: {r.get_data(as_text=True)[:80]}")
+    r = it.post("/intake/add", data={"academy": "wolves", "full_name": "Intake Wolves", "phone": "0791234567"},
+                environ_base=REMOTE)
+    check(r.status_code == 409, "intake duplicate refused")
+    check(it.post("/intake/add", data={"academy": "evil", "full_name": "Zed Zed", "phone": "0791234567"},
+                  environ_base=REMOTE).status_code == 400, "intake unknown academy")
+    with db.use_academy("wolves"):
+        con = db.get_db()
+        row = con.execute("SELECT * FROM players WHERE full_name='Intake Wolves'").fetchone()
+        check(row and row["status"] == "pending" and row["lead"] == "trial" and row["source"] == "friend"
+              and row["referred_by_id"] == w_pid, "intake row fields + referral link")
+        check(not con.execute("SELECT 1 FROM players WHERE full_name='Intake Amman'").fetchone(), "no cross write")
+        con.close()
+    for u in ("/dashboard", "/players", f"/players/{a_pid}", "/finance", "/settings", "/api/players/brief",
+              "/payments", "/export/all", "/coaches", "/attendance", "/events"):
+        r = it.get(u, environ_base=REMOTE)
+        check(r.status_code in (302, 403) and "Amman Kid" not in r.get_data(as_text=True)
+              and (r.status_code == 403 or "/intake" in r.headers.get("Location", "")), f"intake blocked {u} {r.status_code}")
+    for u in ("/api/players/quick", "/players/new", "/settings", "/api/players/1/delete", "/import/players"):
+        check(it.post(u, json={}, environ_base=REMOTE).status_code in (302, 403), f"intake POST blocked {u}")
+    return "GATE_TENANCY_OK"
+
+
+def gate_security():
+    c = appmod.app.test_client()
+    r = c.post("/login?next=//evil.com", data={"pin": "0000"}, environ_base=REMOTE)
+    check(r.status_code == 302 and "evil" not in r.headers["Location"], "open redirect closed")
+    r = c.get("/dashboard", environ_base=REMOTE)
+    h = r.headers
+    check(h.get("X-Frame-Options") == "DENY" and "frame-ancestors" in h.get("Content-Security-Policy", "")
+          and h.get("X-Content-Type-Options") == "nosniff", "security headers")
+    r = c.post("/settings/reset-finance", headers={"Origin": "https://evil.example"}, environ_base=REMOTE)
+    check(r.status_code == 403, "cross-origin POST refused")
+    r = c.post("/settings/reset-finance", headers={"Sec-Fetch-Site": "cross-site"}, environ_base=REMOTE)
+    check(r.status_code == 403, "cross-site fetch refused")
+    check(appmod.app.test_client().get("/healthz", environ_base=REMOTE).get_json() == {"ok": True}, "healthz minimal for visitors")
+    r = c.get("/lang/ar", headers={"Referer": "http://evil.com/x"}, environ_base=REMOTE)
+    check("evil" not in r.headers["Location"], "lang redirect local")
+    # forwarded headers disable the localhost-admin shortcut
+    r = appmod.app.test_client().get("/dashboard", headers={"X-Forwarded-For": "1.2.3.4"})
+    check(r.status_code == 302 and "/login" in r.headers["Location"], "no localhost admin behind a proxy header")
+    # brute force: 5 wrong codes, then locked even for the right one
+    bf = appmod.app.test_client()
+    ip = {"REMOTE_ADDR": "10.9.9.9"}
+    for i in range(5):
+        r = bf.post("/login", data={"academy": "wolves", "pin": f"99{i}"}, environ_base=ip)
+        check(r.status_code == 200, f"wrong pin {i}")
+    r = bf.post("/login", data={"academy": "wolves", "pin": "0000"}, environ_base=ip)
+    check(r.status_code == 429, "lockout after 5 wrong codes")
+    check(db.get_settings() is not None, "still alive")
+    return "GATE_SECURITY_OK"
+
+
+GATES = {"tenancy": gate_tenancy, "security": gate_security, "dupes": gate_dupes, "expired": gate_expired, "setup": gate_setup, "schedule": gate_schedule, "import": gate_import, "settings": gate_settings, "monthend": gate_monthend, "coaches": gate_coaches, "coachday": gate_coachday, "players": gate_players, "weekly": gate_weekly,
          "trials": gate_trials, "cancel": gate_cancel, "pages": gate_pages, "legacy": gate_legacy}
 
 if __name__ == "__main__":

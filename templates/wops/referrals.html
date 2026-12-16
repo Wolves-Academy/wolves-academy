@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}{{ t('wo_referrals_report') }}{% endblock %}
+{% block content %}
+<div class="stack">
+  <div class="min-w-0"><a href="/trials" class="sub hover:text-ink">{{ t('wo_trials') }}</a>
+    <h1 class="h-page mt-1">{{ t('wo_referrals_report') }}</h1></div>
+  <section class="statement">
+    <div class="ledger" style="--cols:3">
+      <div><div class="k">{{ t('wo_trials') }}</div><div class="v mid num">{{ rep.trials }}</div></div>
+      <div><div class="k">{{ t('w_joined') }}</div><div class="v mid num ok-hi">{{ rep.trials_joined }}</div></div>
+      <div><div class="k">{{ t('w_conversion') }}</div><div class="v mid num hi">{{ rep.rate if rep.rate is not none else '-' }}{% if rep.rate is not none %}<span class="u">%</span>{% endif %}</div></div>
+    </div>
+  </section>
+  <section class="sheet">
+    <div class="sheet-hd"><h2 class="h-sec">{{ t('wo_sources') }}</h2></div>
+    <div class="rows">
+      {% for s in rep.sources %}
+      <div class="row"><span class="flex-1 font-semibold">{{ t('x_src_' ~ s.source) }}</span>
+        <span class="sub num">{{ s.n }} · {{ t('wo_trials') }} {{ s.trials }} · {{ t('w_joined') }} {{ s.joined }}</span></div>
+      {% else %}<div class="empty">{{ t('wo_none') }}</div>{% endfor %}
+    </div>
+  </section>
+  <section class="sheet">
+    <div class="sheet-hd"><h2 class="h-sec">{{ t('wo_top_referrers') }}</h2></div>
+    <div class="rows">
+      {% for r in rep.top %}
+      <a href="/players/{{ r.id }}" class="row"><span class="flex-1 font-semibold">{{ r.name }}</span>
+        <span class="sub num">{{ r.n }} · {{ t('wo_joined_n', n=r.joined) }}</span></a>
+      {% else %}<div class="empty">{{ t('wo_none') }}</div>{% endfor %}
+    </div>
+  </section>
+</div>
+{% endblock %}

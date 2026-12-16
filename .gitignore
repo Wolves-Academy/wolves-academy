@@ -24,3 +24,10 @@ review/
 
 # local-only python packages for testing
 .pydeps/
+
+# production credentials, never commit
+.env*
+
+*.db
+
+.wsa_secret
