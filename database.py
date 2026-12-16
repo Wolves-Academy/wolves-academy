@@ -498,54 +498,6 @@ def atomic(con):
             raise
 
 
-@contextlib.contextmanager
-def atomic(con):
-    """All-or-nothing block: BEGIN..COMMIT on Postgres (safe on the transaction pooler: one backend per
-    transaction), a normal transaction on SQLite. Use for multi-row writes (convert, make-up, send)."""
-    if isinstance(con, _PgConn):
-        with con.raw.transaction():
-            yield con
-    else:
-        try:
-            yield con
-            con.commit()
-        except Exception:
-            con.rollback()
-            raise
-
-
-@contextlib.contextmanager
-def atomic(con):
-    """All-or-nothing block: BEGIN..COMMIT on Postgres (safe on the transaction pooler: one backend per
-    transaction), a normal transaction on SQLite. Use for multi-row writes (convert, make-up, send)."""
-    if isinstance(con, _PgConn):
-        with con.raw.transaction():
-            yield con
-    else:
-        try:
-            yield con
-            con.commit()
-        except Exception:
-            con.rollback()
-            raise
-
-
-@contextlib.contextmanager
-def atomic(con):
-    """All-or-nothing block: BEGIN..COMMIT on Postgres (safe on the transaction pooler: one backend per
-    transaction), a normal transaction on SQLite. Use for multi-row writes (convert, make-up, send)."""
-    if isinstance(con, _PgConn):
-        with con.raw.transaction():
-            yield con
-    else:
-        try:
-            yield con
-            con.commit()
-        except Exception:
-            con.rollback()
-            raise
-
-
 def _columns(con, table):
     if is_postgres():
         return {r["column_name"] for r in con.execute(
@@ -562,30 +514,6 @@ ACADEMY_DEFAULTS = {
     "wolves": {"monthly_price": 120, "sessions_per_month": 8, "expiry_days": 45,
                "bundles": [], "template_renewal": "مرحبا، باقة [الاسم] بأكاديمية وولفز قرّب تخلص (ضل [X] جلسات). للتجديد: [السعر] دينار. يعطيكم العافية."},
 }
-
-
-def _src(fn):
-    import inspect
-    try:
-        return inspect.getsource(fn)
-    except (OSError, TypeError):
-        return getattr(fn, "__qualname__", "")
-
-
-def _src(fn):
-    import inspect
-    try:
-        return inspect.getsource(fn)
-    except (OSError, TypeError):
-        return getattr(fn, "__qualname__", "")
-
-
-def _src(fn):
-    import inspect
-    try:
-        return inspect.getsource(fn)
-    except (OSError, TypeError):
-        return getattr(fn, "__qualname__", "")
 
 
 def _src(fn):
