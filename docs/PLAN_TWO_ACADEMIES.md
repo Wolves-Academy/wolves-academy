@@ -102,3 +102,35 @@ Jordan rates are configurable constants. Sending requires admin and a confirm to
 ### Slice 9 Apple-style redesign
 Last. Tokens, type scale (SF-like system stack), translucent materials, spring-feel transitions, press feedback,
 view transitions between pages, skeletons; `prefers-reduced-motion` respected; both themes; RTL; no emojis.
+
+## 6. Spec amendments after plan review (these override section 5 where they differ)
+
+Core fixes already in the base: previews refuse to start on a shared DB (`VERCEL_ENV=preview` needs `WSA_PREVIEW_DB_OK`),
+tests refuse non-local DBs, SQL comments are stripped before schema qualification, init runs in one transaction under an
+advisory lock, per-academy settings cache, default PIN refused online, stale-tab 409 via `X-Academy`/`_academy`,
+admins add players to their own academy only, `db.atomic(con)` for multi-row writes, login throttle keys prefixed (`ip:`).
+
+* Slice 2 packages: drop `valid_days`. A package = name, sessions, price. Subscription copies `package_id`, `package_name`, price, sessions.
+  Copy `settings.bundles` once and idempotently (only while the packages table is empty AND a flag is unset).
+* Slice 3 renewals: use `sub_progress` through the read cache only; prefilter in SQL by latest `start_date >= today - (60 + 120)` or an
+  open freeze or a future package; never write on GET (no `get_active_subscription` syncing inside this page). "Latest package"
+  includes future-dated packages. Players with no package, or `status='left'`, go to a "No package" list, not Lapsed. Perf budget test
+  at 2,800 players x 6 packages: bounded query count (no per-player queries) and under 1.5 s on SQLite.
+* Slice 4 CliQ: store ONLY `payments.bank_amount REAL NULL` (NULL = amount). fee = round(amount - bank_amount, 3), derived, never stored.
+  `finance()`/`cash_balance`/`weekly_cash`/`month_projection` stay on the gross `amount`; add one synthetic non-editable expense row
+  "CliQ fee" per month (sum of fees) in `month_expense_rows` so net cash = gross - fee exactly once. Show fee in qirsh (x100).
+  Changing method away from cliq clears bank_amount. bank_amount > amount rejected.
+* Slice 6 make-up: `makeups(id, sub_id NOT NULL, player_id, missed_date, makeup_date, group_id, slot, status, created_at, UNIQUE(player_id, missed_date))`.
+  Implement through the schedule, not the counter: in `_sub_progress`, a missed date with a booked/done make-up is skipped (like freeze
+  skippers) and the make-up date is added to the schedule; then take the first N dates. Validate the make-up date: in the future or today,
+  not already a scheduled date of the player, not closed/frozen, before the next package starts, on or before the package end date
+  (or end date after the add), slot exists and free (private model). Coach attendance sheet lists booked make-ups for the day
+  (the roster helper does not). Load makeups with `_cached` only when the academy model is `private` (Amman: zero extra queries).
+  Cache keys must include the academy.
+* Slice 7 portal: session keeps `coach_code` + `pin_ver` so `current_role()` does not log it out. Throttle by `portal:<slug>` key
+  (5 wrong in 15 min), hard lock after 10 total failures until the admin resets it, uniform 404 for unknown slugs, per-IP throttle;
+  login_attempts keys use prefixes so portal guessing cannot lock admin login. Portal confirmation writes `coach_attendance.method='portal'`
+  and `coach_days.confirmed_hours`. Pay rule: a new salary type `hour` pays confirmed hours x rate (unconfirmed hours pay nothing and
+  show as "unconfirmed" to the admin); `session` coaches keep today's check-in rule and portal check-ins count as sessions.
+* Slice 8 WhatsApp: webhook uses `use_academy("wolves")` explicitly; E.164 phones; confirm token single-use via atomic UPDATE; send loop
+  skips items already sent; token never rendered into forms; template category read from the API when possible.

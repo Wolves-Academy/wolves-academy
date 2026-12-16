@@ -19,6 +19,7 @@ EN = {
     "x_intake_invalid": "Enter a full name and a phone number.",
     "x_intake_dup": "This name already exists in that academy.",
     "x_signout": "Sign out",
+    "x_default_pin": "The default PIN is disabled online. Set AMMAN_ADMIN_PIN / WOLVES_ADMIN_PIN on the host.",
 }
 AR = {
     "too_many_tries": "محاولات خاطئة كثيرة. استنى 15 دقيقة وجرّب.",
@@ -38,4 +39,5 @@ AR = {
     "x_intake_invalid": "اكتب الاسم الكامل ورقم الهاتف.",
     "x_intake_dup": "هذا الاسم موجود بنفس الأكاديمية.",
     "x_signout": "تسجيل خروج",
+    "x_default_pin": "الرقم الافتراضي معطّل على الإنترنت. حدّد AMMAN_ADMIN_PIN / WOLVES_ADMIN_PIN على السيرفر.",
 }

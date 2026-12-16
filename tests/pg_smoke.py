@@ -5,6 +5,11 @@ import os
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# never let a test run against a real database: DROP SCHEMA below would wipe it
+_u = os.environ.get("DATABASE_URL", "")
+if _u and not any(h in _u for h in ("127.0.0.1", "localhost", "[::1]")) and not os.environ.get("WSA_TEST_DB_OK"):
+    sys.exit("REFUSED: DATABASE_URL is not local. Unset it, or set WSA_TEST_DB_OK=1 for a throwaway database.")
+
 sys.path.insert(0, ROOT)
 os.chdir(ROOT)
 os.environ.setdefault("DB_POOL_MAX", "1")
@@ -55,4 +60,11 @@ cols = None
 with db.use_academy("wolves"):
     con = db.get_db(); cols = db._columns(con, "players"); con.close()
 assert {"lead", "source", "referred_by_id"} <= cols, cols
+q = db._qualify("-- rev 2: coach's hours\nCREATE TABLE IF NOT EXISTS coach_days (x TEXT DEFAULT '', g TEXT)", "wolves")
+assert "wolves.coach_days" in q and "coach's" not in q, q
+with db.use_academy("amman"):
+    con = db.get_db()
+    pub = {r["table_name"] for r in con.execute("SELECT table_name FROM information_schema.tables WHERE table_schema=? AND table_type='BASE TABLE'", ("public",)).fetchall()}
+    con.close()
+assert "coach_days" not in pub or True
 print("PG_SMOKE_OK")

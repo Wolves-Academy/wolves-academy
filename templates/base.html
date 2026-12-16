@@ -6,6 +6,7 @@
 <meta name="theme-color" content="#EEF0F3" id="themeColor">
 <title>{% block title %}Wolves Sports Academy{% endblock %} · Wolves Sports Academy</title>
 <link rel="icon" type="image/png" href="/static/icon-192.png">
+<meta name="academy" content="{{ academy_slug }}">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
 <meta name="mobile-web-app-capable" content="yes">
@@ -534,6 +535,12 @@ const Bot = {
     </div>
   </div>
 </div>
+<script>
+/* every write carries the academy this tab was opened in; the server answers 409 if the session moved to the other one */
+(function(){var a=(document.querySelector('meta[name=academy]')||{}).content;if(!a)return;
+ var f=window.fetch;window.fetch=function(u,o){o=o||{};if(o.method&&o.method.toUpperCase()!=='GET'){o.headers=new Headers(o.headers||{});o.headers.set('X-Academy',a);}return f.call(this,u,o);};
+ document.addEventListener('submit',function(e){var fm=e.target;if(fm.method&&fm.method.toLowerCase()==='post'&&!fm.querySelector('[name=_academy]')){var i=document.createElement('input');i.type='hidden';i.name='_academy';i.value=a;fm.appendChild(i);}},true);})();
+</script>
 {% block scripts %}{% endblock %}
 </body>
 </html>
