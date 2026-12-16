@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Finance reports (/reports): player counts, revenue by source, daily / monthly / yearly cash flow, Excel.
-Read-only. Money rules are the finance page's (payments, event money up to today, month_expense_total, salaries
-actually paid), so the two agree. Each academy reads only its own schema."""
+Read-only. Cash rules are the cash box's (money received up to today, month_expense_total, salaries when paid),
+so "out" can differ from the finance page's profit view while salaries are still unpaid. Each academy reads only its own schema."""
 import io
 import re
 import sys
@@ -48,14 +48,14 @@ def build(con, month, st=None):
     today, this_month = db.today_str(), date.today().strftime("%Y-%m")
     months, days = {}, {}
     for p in con.execute("SELECT pm.date, pm.amount, pm.method, pm.bank_amount, s.sessions_total FROM payments pm "
-                         "LEFT JOIN subscriptions s ON s.id=pm.subscription_id").fetchall():
+                         "LEFT JOIN subscriptions s ON s.id=pm.subscription_id WHERE pm.date<=?", (today,)).fetchall():
         source = "packages" if (p["sessions_total"] or 0) > 1 else "sessions"
         method = p["method"] if p["method"] in ("cash", "cliq") else "other_pay"
         _add_in(months.setdefault(p["date"][:7], _zero()), p["amount"], source, method)
         if p["date"].startswith(month):
             day = days.setdefault(p["date"], _zero())
             _add_in(day, p["amount"], source, method)
-            if p["bank_amount"] is not None and p["bank_amount"] < p["amount"] and p["date"] <= today:
+            if p["bank_amount"] is not None and p["bank_amount"] < p["amount"]:
                 day["out"] += p["amount"] - p["bank_amount"]
     for e in con.execute("SELECT date, amount, kind FROM events WHERE amount>0 AND date<=?", (today,)).fetchall():
         source = {"tournament": "tournaments", "sponsorship": "sponsorship"}.get(e["kind"], "events")

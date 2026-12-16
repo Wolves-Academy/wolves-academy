@@ -250,6 +250,8 @@ EXP_ONCE, EXP_MONTHLY, EXP_PER_SESSION = 0, 1, 2
 # ---------- connection: SQLite locally, Postgres (Supabase) when DATABASE_URL is set ----------
 
 def _pg_url():
+    if os.environ.get("VERCEL_ENV") == "preview" and not os.environ.get("WSA_PREVIEW_DB_OK"):
+        return ""          # a preview without its own database never connects to anything real
     # DATABASE_URL set by hand, or POSTGRES_URL from the Supabase <-> Vercel integration
     url = (os.environ.get("DATABASE_URL") or os.environ.get("POSTGRES_URL") or "").strip()
     if "?" in url:
@@ -2152,7 +2154,7 @@ def weekly_report(con, start=None, settings=None):
     return rep
 
 
-def month_report(con, month=None, settings=None):
+def month_report(con, month=None, settings=None, active_count=None):
     """Month-end close: money in/out, every coach's days and salary still to hand
     over, attendance, players, and who still owes money."""
     settings = settings or get_settings()
@@ -2192,7 +2194,7 @@ def month_report(con, month=None, settings=None):
            "sessions": month_sessions(month, settings), "cancelled": cancelled,
            "present": p, "absent": ab, "trials": att["tr"] or 0,
            "rate": round(p * 100 / (p + ab)) if (p + ab) else None, "groups": groups,
-           "active_players": con.execute("SELECT COUNT(*) c FROM players WHERE status='active'").fetchone()["c"],
+           "active_players": active_count,
            "new_players": con.execute("SELECT COUNT(*) c FROM players WHERE join_date BETWEEN ? AND ? "
                                       "AND status!='pending'", (a, b)).fetchone()["c"],
            "owed": owed}

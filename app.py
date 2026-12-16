@@ -1766,7 +1766,7 @@ def analytics_page():
     prev_month = (today.replace(day=1) - timedelta(days=1)).strftime("%Y-%m")
 
     live = _standing(con)["live"]
-    total_players = con.execute("SELECT COUNT(*) c FROM players WHERE status!='pending'").fetchone()["c"]
+    total_players = con.execute("SELECT COUNT(*) c FROM players WHERE status NOT IN ('pending','left')").fetchone()["c"]
     active = len(live)
     in_group = _live_by_group(con, live)
     rate = db.month_attendance_rate(con, month)
@@ -2361,7 +2361,7 @@ def report_month():
     if not re.match(r"^\d{4}-\d{2}$", month):
         month = date.today().strftime("%Y-%m")
     con = db.get_db()
-    rep = db.month_report(con, month)
+    rep = db.month_report(con, month, active_count=len(_standing(con)["live"]))
     with_owed_wa(rep["owed"])
     con.close()
     first = date.fromisoformat(month + "-01")
@@ -2546,7 +2546,7 @@ def _startup_error(e, retry=True):
             e = direct
     msg = re.sub(r"://[^@\s]*@", "://***@", f"{type(e).__name__}: {e}")
     msg = re.sub(r"password=\S+", "password=***", msg)
-    if not db._pg_url() and os.environ.get("VERCEL"):
+    if retry and not db._pg_url() and os.environ.get("VERCEL"):
         msg = "No database configured: set DATABASE_URL (Supabase Transaction pooler URI) in Vercel. " + msg
     print("[startup]", msg)
 

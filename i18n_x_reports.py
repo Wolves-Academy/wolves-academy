@@ -3,7 +3,7 @@
 
 EN = {
     "x_rp_nav": "Reports", "x_rp_title": "Finance reports", "x_rp_export": "Excel",
-    "x_rp_subscribed": "Subscribed", "x_rp_no_sub": "No subscription", "x_rp_frozen": "Frozen",
+    "x_rp_subscribed": "Subscribed", "x_rp_no_sub": "Not subscribed", "x_rp_frozen": "Frozen",
     "x_rp_counts_hint": "Player counts are as of today. Active players = subscribed + frozen.",
     "x_rp_sources": "Revenue by source",
     "x_rp_packages": "Packages", "x_rp_sessions": "Single sessions", "x_rp_tournaments": "Tournaments",
@@ -17,7 +17,7 @@ EN = {
 
 AR = {
     "x_rp_nav": "التقارير", "x_rp_title": "التقارير المالية", "x_rp_export": "إكسل",
-    "x_rp_subscribed": "مشتركين", "x_rp_no_sub": "بدون اشتراك", "x_rp_frozen": "مجمدين",
+    "x_rp_subscribed": "مشتركين", "x_rp_no_sub": "غير مشتركين", "x_rp_frozen": "مجمدين",
     "x_rp_counts_hint": "أعداد اللاعبين لليوم. الفعالين = المشتركين + المجمدين.",
     "x_rp_sources": "الدخل حسب المصدر",
     "x_rp_packages": "الباقات", "x_rp_sessions": "الجلسات المفردة", "x_rp_tournaments": "البطولات",

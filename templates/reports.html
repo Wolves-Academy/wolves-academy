@@ -48,7 +48,7 @@
     <div class="ledger" style="--cols:3">
       <a href="/renewals?tab=active"><div class="k">{{ t('x_rp_subscribed') }}</div><div class="v mid num">{{ counts.subscribed }}</div></a>
       <a href="/players?status=frozen"><div class="k">{{ t('x_rp_frozen') }}</div><div class="v mid num">{{ counts.frozen }}</div></a>
-      <a href="/renewals?tab=none"><div class="k">{{ t('x_rp_no_sub') }}</div><div class="v mid num">{{ counts.none }}</div></a>
+      <a href="/players?status=inactive"><div class="k">{{ t('x_rp_no_sub') }}</div><div class="v mid num">{{ counts.none }}</div></a>
     </div>
     <div class="sheet-ft sub">{{ t('x_rp_counts_hint') }}</div>
   </section>

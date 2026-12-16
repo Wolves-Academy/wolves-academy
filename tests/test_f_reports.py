@@ -82,7 +82,15 @@ def gate_active():
     check("Old Kid" not in get(am, "/dashboard").get_data(as_text=True), "dashboard drops players gone 3 months")
     check("Frozen Old" in get(am, "/renewals?tab=active").get_data(as_text=True), "frozen listed as active")
     check("Frozen Old" not in get(am, "/renewals?tab=none").get_data(as_text=True), "frozen not in no-subscription")
-    for url in ("/analytics", "/export/all"):
+    with db.use_academy("amman"):
+        con = db.get_db()
+        two = new_player(con, "Two Packs", gid=None)
+        db.create_subscription(con, two, iso(-3), price=40, sessions_total=12, amount=40)
+        db.create_subscription(con, two, iso(-1), price=5, sessions_total=1, amount=5)
+        with appmod.app.test_request_context():
+            check(two in feat_renewals.standing(con, appmod)["live"], "running package beats a newer ended one")
+        con.close()
+    for url in ("/analytics", "/export/all", "/reports"):
         check(get(am, url).status_code == 200, url)
     return "GATE_ACTIVE_RULE_OK"
 
@@ -96,11 +104,11 @@ def gate_preview():
         "import app\n"
         "real=time.monotonic; time.monotonic=lambda: real()+60\n"
         "r=app.app.test_client().get('/login')\n"
-        "print(r.status_code, len(calls))\n")
-    env = dict(os.environ, VERCEL_ENV="preview")
+        "print(r.status_code, len(calls), repr(db._pg_url()))\n")
+    env = dict(os.environ, VERCEL_ENV="preview", DATABASE_URL="postgresql://u:p@127.0.0.1:1/x")
     env.pop("WSA_PREVIEW_DB_OK", None)
     out = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True).stdout
-    check(out.strip().splitlines()[-1:] == ["503 0"], "blocked preview: " + out)
+    check(out.strip().splitlines()[-1:] == ["503 0 ''"], "blocked preview: " + out)
     return "GATE_PREVIEW_GUARD_OK"
 
 
