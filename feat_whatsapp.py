@@ -335,25 +335,26 @@ def register(app):
             provider = get_provider()
             c = cost(tpl["category"], len(send))
             try:
-                cur = con.execute(
-                    "INSERT INTO wa_sends (nonce, group_id, group_name, template_name, language, category, rate, "
-                    "recipients, skipped, provider, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
-                    (nonce, gid, g["name_en"] or g["name_ar"], tpl["name"], tpl["language"], tpl["category"],
-                     c["rate"], len(send), len(skipped), provider.name, m.marker(), _now()))
-                con.commit()
+                with db.atomic(con):                     # send row + every item, or nothing
+                    cur = con.execute(
+                        "INSERT INTO wa_sends (nonce, group_id, group_name, template_name, language, category, rate, "
+                        "recipients, skipped, provider, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                        (nonce, gid, g["name_en"] or g["name_ar"], tpl["name"], tpl["language"], tpl["category"],
+                         c["rate"], len(send), len(skipped), provider.name, m.marker(), _now()))
+                    sid = cur.lastrowid
+                    for r in send:
+                        con.execute("INSERT INTO wa_send_items (send_id, player_id, player_name, phone, status, updated_at) "
+                                    "VALUES (?,?,?,?,?,?)", (sid, r["ids"][0], " / ".join(r["names"]), r["phone"], "queued", _now()))
+                    for s in skipped:
+                        con.execute("INSERT INTO wa_send_items (send_id, player_id, player_name, status, reason, updated_at) "
+                                    "VALUES (?,?,?,?,?,?)", (sid, s["id"], s["name"], "skipped", s["reason"], _now()))
             except Exception:  # noqa: BLE001 - UNIQUE(nonce): this confirmation was already used
-                con.rollback()
                 return jsonify({"error": "this send was already confirmed"}), 409
-            sid = cur.lastrowid
-            for r in send:
-                con.execute("INSERT INTO wa_send_items (send_id, player_id, player_name, phone, status, updated_at) "
-                            "VALUES (?,?,?,?,?,?)", (sid, r["ids"][0], " / ".join(r["names"]), r["phone"], "queued", _now()))
-            for s in skipped:
-                con.execute("INSERT INTO wa_send_items (send_id, player_id, player_name, status, reason, updated_at) "
-                            "VALUES (?,?,?,?,?,?)", (sid, s["id"], s["name"], "skipped", s["reason"], _now()))
-            con.commit()
+            by_phone = {r["phone"]: r for r in send}
+            queued = [i["phone"] for i in con.execute(
+                "SELECT phone FROM wa_send_items WHERE send_id=? AND status='queued' ORDER BY id", (sid,)).fetchall()]
             sent = failed = 0
-            for r in send:
+            for r in (by_phone[ph] for ph in queued):   # only items still queued, never a sent one twice
                 try:
                     ok, mid, err = provider.send_template(r["phone"], tpl["name"], tpl["language"], params_for(tpl, r, g))
                 except Exception as e:  # noqa: BLE001 - one bad recipient never stops the rest
