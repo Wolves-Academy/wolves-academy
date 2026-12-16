@@ -350,6 +350,17 @@ def player_sub_info(con, player, settings=None):
             "needs_renewal": not upcoming and (prog["left"] <= 2 or prog["days_left"] <= 5)}
 
 
+def active_ids(con, settings):
+    """{player id: group id} of who is Active: frozen, or holding a package that has not ended.
+    Worked out from the calendar, not from the stored players.status='active'. Writes nothing."""
+    out = {}
+    for p in con.execute("SELECT id, group_id, status FROM players WHERE status NOT IN ('left','pending')").fetchall():
+        if p["status"] == "frozen" or any(db.sub_progress(con, s, settings)["active"]
+                                          for s in db._player_subs(con, p["id"])):
+            out[p["id"]] = p["group_id"]
+    return out
+
+
 # ---------------- pages ----------------
 
 @app.route("/")
@@ -370,8 +381,9 @@ def dashboard():
     month = date.today().strftime("%Y-%m")
     today = date.today().isoformat()
 
+    live = active_ids(con, st)
     kpis = {
-        "active_players": con.execute("SELECT COUNT(*) c FROM players WHERE status='active'").fetchone()["c"],
+        "active_players": len(live),
         "present_today": con.execute(
             "SELECT COUNT(*) c FROM attendance WHERE session_date=? AND status='present'", (today,)).fetchone()["c"],
         "revenue_month": con.execute(
@@ -423,9 +435,9 @@ def dashboard():
         "SELECT substr(date,1,7) m, SUM(amount) s FROM payments GROUP BY m ORDER BY m DESC LIMIT 6").fetchall()
     rev_chart = [{"d": r["m"], "v": r["s"]} for r in reversed(rev_rows)]
     grp_rows = con.execute(
-        "SELECT g.name_ar n, COUNT(p.id) c FROM groups g LEFT JOIN players p "
-        "ON p.group_id=g.id AND p.status='active' GROUP BY g.id").fetchall()
-    grp_chart = [{"d": r["n"], "v": r["c"]} for r in grp_rows]
+        "SELECT id, name_ar n FROM groups").fetchall()
+    in_group = list(live.values())
+    grp_chart = [{"d": r["n"], "v": in_group.count(r["id"])} for r in grp_rows]
 
     # birthdays this month
     mm = date.today().strftime("%m")
@@ -487,7 +499,8 @@ def players_page():
     if gender:
         sql += " AND p.gender=?"
         args.append(gender)
-    if status:
+    by_subscription = status == "active" and not pkg
+    if status and not by_subscription:
         sql += " AND p.status=?"
         args.append(status)
     sql += {"name": " ORDER BY p.full_name", "school": " ORDER BY COALESCE(NULLIF(p.school,''),'~'), p.full_name",
@@ -495,6 +508,9 @@ def players_page():
     rows = con.execute(sql, args).fetchall()
 
     st = db.get_settings()
+    live = active_ids(con, st)
+    if by_subscription:
+        rows = [r for r in rows if r["id"] in live]
     players = []
     whole = renewal or pkg     # these filters need every player's package; otherwise only the shown page
     for p in (rows if whole else rows[:limit]):
@@ -514,6 +530,8 @@ def players_page():
         "SELECT group_id, COUNT(*) c FROM players WHERE status IN ('active','frozen','pending') GROUP BY group_id")}
     status_counts = {r["status"]: r["c"] for r in con.execute(
         "SELECT status, COUNT(*) c FROM players GROUP BY status")}
+    status_counts["all"] = sum(status_counts.get(k, 0) for k in ("active", "frozen", "pending", "left"))
+    status_counts["active"] = len(live)
     # schools with player counts, for the school filter / sorting
     schools = con.execute("SELECT COALESCE(school,'') s, COUNT(*) c FROM players WHERE status IN ('active','frozen','pending') "
                           "GROUP BY COALESCE(school,'') ORDER BY c DESC, s").fetchall()

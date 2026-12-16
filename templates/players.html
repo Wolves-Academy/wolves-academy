@@ -26,7 +26,7 @@
           <span class="sub num {{ 'text-warn' if info.needs_renewal }}">
             {% if info.upcoming %}{{ t('p_starts', d=info.sub.start_date[8:10] ~ '/' ~ info.sub.start_date[5:7]) }}
             {% else %}{{ t('left_expires', n=info.left, d=info.sub.expiry_date[8:10] ~ '/' ~ info.sub.expiry_date[5:7]) }}{% endif %}</span>
-        {% else %}
+        {% elif p.status != 'frozen' %}
           <span class="sub {{ 'text-bad' if p.status == 'active' }}">{{ t('no_active_sub') }}</span>
         {% endif %}
       </div>
@@ -61,7 +61,7 @@
   </div>
 
   <section class="sheet">
-    {% set st_all = (status_counts.get('active',0) + status_counts.get('frozen',0) + status_counts.get('pending',0) + status_counts.get('left',0)) %}
+    {% set st_all = status_counts.get('all', 0) %}
     <form method="get" class="sheet-bd grid gap-2">
       <div class="relative">
         <span class="absolute top-1/2 -translate-y-1/2 text-faint {{ 'right-3' if dir == 'rtl' else 'left-3' }}">{{ icon('search','w-4 h-4') }}</span>
