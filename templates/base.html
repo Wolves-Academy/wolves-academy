@@ -21,7 +21,7 @@
   // theme before paint: saved choice, else the device setting
   (function(){ var t; try{ t=localStorage.getItem('theme'); }catch(e){}
     if(t!=='light' && t!=='dark'){ t = (window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light'; }
-    document.documentElement.setAttribute('data-theme', t); })();
+    document.documentElement.setAttribute('data-theme', t); document.documentElement.setAttribute('data-academy','{{ academy_slug }}'); })();
 </script>
 <style>
   /* ===== Platinum scoresheet, tokens (RGB triplets for Tailwind alpha) ===== */
@@ -297,6 +297,7 @@
   }
   @media print { .topbar, .rail, .bottombar, .no-print { display:none !important; } main.page { margin:0; padding:0; } }
 </style>
+<link rel="stylesheet" href="/static/apple.css?v=1">
 {% block head %}{% endblock %}
 <!-- Tailwind, pre-built (see README "Styling"); after the app styles, same cascade as the old in-browser build -->
 <link rel="stylesheet" href="/static/app.css?v={{ ASSET_V }}">
@@ -550,6 +551,7 @@ const Bot = {
  document.addEventListener('submit',function(e){var fm=e.target;if(fm.method&&fm.method.toLowerCase()==='post'&&!fm.querySelector('[name=_academy]')){var i=document.createElement('input');i.type='hidden';i.name='_academy';i.value=a;fm.appendChild(i);}},true);})();
 </script>
 <script src="/static/f_money.js?v={{ ASSET_V }}"></script>
+<script src="/static/apple.js?v=1" defer></script>
 {% block scripts %}{% endblock %}
 </body>
 </html>
