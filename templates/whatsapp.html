@@ -1,0 +1,95 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block title %}{{ t('wa_title') }}{% endblock %}
+{% block content %}
+<div class="stack max-w-[820px]">
+  <div class="flex items-end gap-3 flex-wrap">
+    <div><h1 class="h-page">{{ t('wa_title') }}</h1><div class="sub mt-1">{{ t('wa_sub') }}</div></div>
+    <a href="/whatsapp/history" class="btn btn-line btn-sm ms-auto">{{ icon('file','w-4 h-4') }}{{ t('wa_history') }}</a>
+  </div>
+  {% if saved %}<div class="sheet px-4 py-3 text-ok font-semibold" role="status">{{ t('wa_saved') }}</div>{% endif %}
+
+  <section class="sheet">
+    <div class="sheet-hd"><h2 class="h-sec">{{ t('wa_conn') }}</h2><span class="tag tag-acc">{{ t('wa_mode_' ~ mode) }}</span></div>
+    <div class="sheet-bd grid gap-2">
+      {% if mode == 'cloud-api' %}
+      <div class="sub">{{ t('wa_phone_id') }}: <span class="num" dir="ltr">{{ phone_id }}</span></div>
+      <div class="sub">{{ t('wa_waba') }}: <span class="num" dir="ltr">{{ waba }}</span></div>
+      <div class="sub">{{ t('wa_token_last4') }}: <span class="num" dir="ltr">{{ last4 }}</span></div>
+      {% else %}<div class="sub">{{ t('wa_mode_note') }}</div>{% endif %}
+      {% if app_id and es_config %}
+      <div><button type="button" class="btn btn-ink btn-sm" id="waConnect">{{ icon('whatsapp','w-4 h-4') }}{{ t('wa_connect') }}</button>
+        <span class="sub" id="waMsg" role="status"></span></div>
+      {% else %}<div class="sub">{{ t('wa_connect_missing') }}</div>{% endif %}
+    </div>
+  </section>
+
+  <section class="sheet">
+    <div class="sheet-hd"><h2 class="h-sec">{{ t('wa_templates') }}</h2></div>
+    <form method="post" action="/whatsapp/templates" class="sheet-bd grid gap-3">
+      <p class="sub">{{ t('wa_templates_hint') }}</p>
+      {% for tp in tpls + [None, None] %}
+      <div class="grid grid-cols-12 gap-2 items-end">
+        <label class="field col-span-12 sm:col-span-4"><span class="label">{{ t('wa_t_name') }}</span>
+          <input name="name" dir="ltr" value="{{ tp.name if tp else '' }}" class="inp inp-sm" pattern="[a-z0-9_]+" maxlength="100"></label>
+        <label class="field col-span-4 sm:col-span-2"><span class="label">{{ t('wa_t_lang') }}</span>
+          <input name="language" dir="ltr" value="{{ tp.language if tp else 'ar' }}" class="inp inp-sm" maxlength="6"></label>
+        <label class="field col-span-8 sm:col-span-2"><span class="label">{{ t('wa_t_cat') }}</span>
+          <select name="category" class="inp inp-sm">
+            {% for c in rates %}<option value="{{ c }}" {% if tp and tp.category == c %}selected{% endif %}>{{ t('wa_cat_' ~ c) }}</option>{% endfor %}
+          </select></label>
+        <label class="field col-span-12 sm:col-span-4"><span class="label">{{ t('wa_t_params') }}</span>
+          <input name="params" dir="ltr" value="{{ tp.params|join(',') if tp else '' }}" class="inp inp-sm" placeholder="{{ t('wa_params_hint') }}"></label>
+      </div>
+      {% endfor %}
+      <button class="btn btn-ink btn-sm justify-self-start">{{ t('wa_save') }}</button>
+    </form>
+  </section>
+
+  <section class="sheet">
+    <div class="sheet-hd"><h2 class="h-sec">{{ t('wa_send_title') }}</h2></div>
+    {% if tpls %}
+    <form method="post" action="/whatsapp/preview" class="sheet-bd grid gap-3">
+      <label class="field"><span class="label">{{ t('wa_group') }}</span>
+        <select name="group_id" class="inp">{% for g in groups %}<option value="{{ g.id }}">{{ g.name_ar if lang == 'ar' else (g.name_en or g.name_ar) }}</option>{% endfor %}</select></label>
+      <label class="field"><span class="label">{{ t('wa_template') }}</span>
+        <select name="template" class="inp">{% for tp in tpls %}<option value="{{ tp.name }}">{{ tp.name }} ({{ t('wa_cat_' ~ tp.category) }})</option>{% endfor %}</select></label>
+      <button class="btn btn-ink btn-sm justify-self-start">{{ icon('send','w-4 h-4') }}{{ t('wa_see_cost') }}</button>
+    </form>
+    {% else %}<div class="empty">{{ t('wa_no_templates') }}</div>{% endif %}
+  </section>
+
+  {% if opted %}
+  <section class="sheet">
+    <div class="sheet-hd"><h2 class="h-sec">{{ t('wa_opted') }}</h2></div>
+    <div class="rows">{% for p in opted %}
+      <form method="post" action="/whatsapp/optout" class="row"><input type="hidden" name="player_id" value="{{ p.id }}"><input type="hidden" name="out" value="0">
+        <span class="flex-1">{{ p.full_name }}</span><button class="btn btn-line btn-sm">{{ t('wa_optin') }}</button></form>
+    {% endfor %}</div>
+  </section>
+  {% endif %}
+</div>
+{% if app_id and es_config %}
+<script async defer crossorigin="anonymous" src="https://connect.facebook.net/en_US/sdk.js"></script>
+<script>
+(function(){
+  var ids = {};
+  window.fbAsyncInit = function(){ FB.init({appId: {{ app_id|tojson }}, autoLogAppEvents: true, xfbml: false, version: {{ graph_version|tojson }}}); };
+  window.addEventListener('message', function(e){
+    if (!/facebook\.com$/.test(new URL(e.origin).hostname)) return;
+    try { var d = JSON.parse(e.data); if (d.type === 'WA_EMBEDDED_SIGNUP' && d.event === 'FINISH') ids = d.data; } catch(x) {}
+  });
+  document.getElementById('waConnect').onclick = function(){
+    FB.login(function(r){
+      if (!r.authResponse || !r.authResponse.code) return;
+      var f = new URLSearchParams({code: r.authResponse.code, phone_number_id: ids.phone_number_id || '', waba_id: ids.waba_id || ''});
+      fetch('/whatsapp/signup', {method: 'POST', body: f}).then(function(x){ return x.json(); }).then(function(j){
+        document.getElementById('waMsg').textContent = j.ok ? {{ t('wa_connected_ok')|tojson }} : {{ t('wa_connect_fail')|tojson }};
+        if (j.ok) setTimeout(function(){ location.reload(); }, 800);
+      });
+    }, {config_id: {{ es_config|tojson }}, response_type: 'code', override_default_response_type: true, extras: {setup: {}, sessionInfoVersion: '3'}});
+  };
+})();
+</script>
+{% endif %}
+{% endblock %}

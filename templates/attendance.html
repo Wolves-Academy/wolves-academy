@@ -70,6 +70,7 @@
   </section>
   {% endif %}
 
+  {% if role == 'admin' and academy.model == 'private' %}{% include 'wops/_pending.html' %}{% endif %}
   <!-- group chips -->
   <section>
     {% if groups %}
@@ -286,7 +287,7 @@ const I18N = {
   noMatch: {{ t('no_results')|tojson }},
   renew: {{ t('renew')|tojson }}, renewed: {{ t('renewed_ok')|tojson }}, saved: {{ t('p_saved')|tojson }},
   preview: {{ t('p_preview')|tojson }}, owe: {{ t('p_will_owe')|tojson }}, queued: {{ t('renew_queued')|tojson }},
-  remove: {{ t('remove_player_btn')|tojson }}, removeQ: {{ t('del_player_q')|tojson }}, removed: {{ t('player_removed')|tojson }}
+  remove: {{ t('remove_player_btn')|tojson }}, makeup: {{ t('wo_makeup')|tojson }}, removeQ: {{ t('del_player_q')|tojson }}, removed: {{ t('player_removed')|tojson }}
 };
 const IS_ADMIN = {{ (role == 'admin')|tojson }};
 const REAL_TODAY = {{ real_today|tojson }};
@@ -379,6 +380,7 @@ function render(){
       <div class="nm">${_esc(p.name)}</div>
       <div class="meta ${p.status==='none' && p.paid && p.left <= 2 ? 'text-warn' : (p.status==='none' ? 'text-dim' : '')}">
         ${left}
+        ${p.makeup ? `<span class="tag tag-acc">${_esc(I18N.makeup)}</span>` : ''}
         ${p.unpaid && p.status==='present' ? `<span class="tag">${_esc(I18N.unpaid)}</span>` : ''}
         ${p.pending ? `<span class="tag ${p.status==='none' ? 'tag-warn' : ''}">${_esc(I18N.newBadge)}</span>` : ''}
       </div>

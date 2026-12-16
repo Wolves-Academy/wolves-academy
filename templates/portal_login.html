@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% from "_logo.html" import logo %}
+{% from "_icons.html" import icon %}
+{% block title %}{{ t('x_cp_title') }}{% endblock %}
+{% block content %}
+<div class="min-h-[70vh] flex flex-col items-center justify-center fade-in">
+  <div class="w-full max-w-[380px]">
+    <div class="flex flex-col items-center text-center mb-6">
+      {{ logo('w-[96px]') }}
+      <span class="sub mt-3">{{ t('x_cp_title') }}</span>
+    </div>
+    {% if state == 'locked' %}
+    <div class="sheet"><div class="sheet-bd !p-6 grid gap-3 justify-items-center text-center">
+      <span class="text-bad">{{ icon('alert','w-8 h-8') }}</span>
+      <div class="font-bold text-[18px]">{{ t('x_cp_locked') }}</div>
+      <div class="sub">{{ t('x_cp_locked_sub') }}</div>
+    </div></div>
+    {% else %}
+    <form method="post" class="sheet" autocomplete="off">
+      <div class="sheet-bd !p-5">
+        <label for="pin" class="label block mb-2">{{ t('x_cp_enter') }}</label>
+        <input id="pin" name="pin" type="password" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autofocus required
+               autocomplete="off" aria-invalid="{{ 'true' if error else 'false' }}"
+               class="inp num text-center !h-14 !text-[26px] tracking-[0.5em] {{ '!border-bad' if error }}">
+        {% if error %}<div class="text-bad text-sm mt-2.5 font-semibold" role="alert">{{ t('x_cp_wrong') }}</div>{% endif %}
+        <button class="btn btn-ink btn-block mt-4 !h-12">{{ t('x_cp_open') }}</button>
+      </div>
+    </form>
+    {% endif %}
+    <div class="flex justify-center gap-1 mt-5">
+      <button class="tb-btn" onclick="toggleTheme()" type="button" aria-label="Toggle theme"><span class="themeIcon"></span></button>
+      <a class="tb-txt" href="/lang/{{ 'ar' if lang == 'en' else 'en' }}">{{ 'عربي' if lang == 'en' else 'EN' }}</a>
+    </div>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}<script>_syncTheme();</script>{% endblock %}

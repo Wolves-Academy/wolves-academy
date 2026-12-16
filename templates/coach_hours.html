@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% from "_ui.html" import dmon %}
+{% block title %}{{ t('x_cp_hours_page') }}{% endblock %}
+{% block content %}
+<div class="stack">
+  <div>
+    <a href="/coaches/{{ c.id }}" class="sub hover:text-ink">{{ c.name }}</a>
+    <h1 class="h-page mt-1">{{ t('x_cp_hours_page') }}</h1>
+  </div>
+  {% if err %}<div class="sheet sheet-bd text-bad text-sm font-semibold" role="alert">{{ t('x_cp_err_time') }}</div>{% endif %}
+  {% if added is not none %}<div class="sheet sheet-bd text-ok text-sm font-semibold" role="status">{{ t('x_cp_bulk_done', n=added) }}</div>{% endif %}
+
+  <section class="sheet">
+    <div class="sheet-hd">
+      <a class="btn btn-line btn-sm btn-icon" href="/coaches/{{ c.id }}/hours?week={{ prev }}" aria-label="{{ t('x_cp_prev') }}">&lsaquo;</a>
+      <h2 class="h-sec flex-1 text-center">{{ t('x_cp_week', d=week) }}</h2>
+      <a class="btn btn-line btn-sm btn-icon" href="/coaches/{{ c.id }}/hours?week={{ nxt }}" aria-label="{{ t('x_cp_next') }}">&rsaquo;</a>
+    </div>
+    <form method="post" action="/coaches/{{ c.id }}/hours/save" class="sheet-bd grid gap-3">
+      <input type="hidden" name="week" value="{{ week }}">
+      {% for d in days %}{% set iso = d.isoformat() %}{% set r = have.get(iso) %}
+      <div class="grid gap-2 items-end" style="grid-template-columns: 5.5rem 1fr 1fr auto">
+        <div class="font-semibold">{{ t('day_' ~ wd[d.weekday()]) }}<div class="sub num">{{ iso[5:] }}</div></div>
+        <label class="field"><span class="label">{{ t('x_cp_start') }}</span><input type="time" name="start_{{ iso }}" value="{{ r.start_time if r else '' }}" class="inp inp-sm num"></label>
+        <label class="field"><span class="label">{{ t('x_cp_end') }}</span><input type="time" name="end_{{ iso }}" value="{{ r.end_time if r else '' }}" class="inp inp-sm num"></label>
+        <div class="sub num text-end">{% if r %}{{ r.hours }} h{% if r.confirmed_at %}<div class="text-ok font-semibold">{{ t('x_cp_conf_tag') }} {{ r.confirmed_hours }}</div>{% endif %}{% endif %}</div>
+      </div>
+      <input name="note_{{ iso }}" value="{{ r.note if r else '' }}" maxlength="200" placeholder="{{ t('x_cp_note_adm') }}" class="inp inp-sm" aria-label="{{ t('x_cp_note_adm') }}">
+      {% endfor %}
+      <button class="btn btn-ink btn-block">{{ t('save') }}</button>
+    </form>
+    {% for d in days %}{% set r = have.get(d.isoformat()) %}{% if r and not r.confirmed_at %}
+    <form method="post" action="/coaches/{{ c.id }}/hours/{{ r.id }}/delete" class="sheet-bd !py-2 flex items-center gap-2 ledger-rule">
+      <span class="flex-1 sub num">{{ d.isoformat() }} · {{ r.hours }} h</span>
+      <button class="btn btn-quiet btn-xs" onclick="return confirm({{ t('x_cp_del_q')|tojson }})">{{ icon('x','w-3.5 h-3.5') }}{{ t('delete') }}</button>
+    </form>{% endif %}{% endfor %}
+  </section>
+
+  <section class="sheet">
+    <div class="sheet-hd"><h2 class="h-sec">{{ t('x_cp_bulk_title') }}</h2></div>
+    <form method="post" action="/coaches/{{ c.id }}/hours/bulk" class="sheet-bd grid gap-3">
+      <div class="grid grid-cols-2 gap-3">
+        <label class="field"><span class="label">{{ t('x_cp_start') }}</span><input type="time" name="start" required class="inp num"></label>
+        <label class="field"><span class="label">{{ t('x_cp_end') }}</span><input type="time" name="end" required class="inp num"></label>
+        <label class="field"><span class="label">{{ t('x_cp_from') }}</span><input type="date" name="from" value="{{ today }}" class="inp num"></label>
+        <label class="field"><span class="label">{{ t('x_cp_weeks') }}</span><input type="number" name="weeks" min="1" max="12" value="4" class="inp num"></label>
+      </div>
+      <div class="sub">{{ t('x_cp_bulk_hint') }}</div>
+      <button class="btn btn-ink btn-block">{{ t('x_cp_apply') }}</button>
+    </form>
+  </section>
+</div>
+{% endblock %}

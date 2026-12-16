@@ -90,6 +90,8 @@
       </div>
     </section>
 
+    {% if academy.model == 'private' %}{% include 'wops/_form.html' %}{% endif %}
+
     <section class="sheet">
       <div class="sheet-hd"><h2 class="h-sec">{{ t('status') }}</h2></div>
       <div class="sheet-bd grid gap-4 sm:grid-cols-2 items-end">

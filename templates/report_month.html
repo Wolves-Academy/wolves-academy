@@ -75,7 +75,7 @@
             {%- if c.via.qr %} · {{ t('w_via_qr') }} {{ c.via.qr }}{% endif %}
             {%- if c.via.whatsapp %} · {{ t('w_via_wa') }} {{ c.via.whatsapp }}{% endif %}
             {%- if c.via.admin %} · {{ t('w_via_admin') }} {{ c.via.admin }}{% endif %}
-            · {{ t('salary_monthly') if c.salary_type == 'monthly' else t('salary_session') }} {{ money(c.rate) }}</div>
+            · {{ t('salary_' ~ c.salary_type) }} {{ money(c.rate) }}</div>
           <div class="sub num">{{ t('w_due') }} {{ money(c.salary.due) }} · {{ t('m_paid') }} {{ money(c.salary.paid) }}</div>
         </div>
         <span class="end">

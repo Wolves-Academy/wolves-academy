@@ -86,8 +86,12 @@ def current_role():
     if role == "coach":
         # a coach whose profile was disabled or whose code changed is logged out
         con = db.get_db()
-        ok = con.execute("SELECT 1 FROM coaches WHERE id=? AND active=1 AND code=?",
-                         (session.get("coach_id"), session.get("coach_code"))).fetchone()
+        if session.get("pin_ver") is not None:     # coach portal session: ends when the PIN/link changes
+            ok = con.execute("SELECT 1 FROM coaches WHERE id=? AND active=1 AND portal_pin_hash IS NOT NULL "
+                             "AND pin_ver=?", (session.get("coach_id"), session.get("pin_ver"))).fetchone()
+        else:
+            ok = con.execute("SELECT 1 FROM coaches WHERE id=? AND active=1 AND code=?",
+                             (session.get("coach_id"), session.get("coach_code"))).fetchone()
         con.close()
         if not ok:
             session.clear()
@@ -688,6 +692,8 @@ def player_form(pid=None):
             error = translate(current_lang(), "w_name_required")
         elif db.find_duplicate_player(con, full, exclude_id=pid):
             error = translate(current_lang(), "dup_player").replace("{n}", full)
+        elif db.academy_info()["model"] == "private" and __import__("feat_wolves_ops").form_error(f, player):
+            error = translate(current_lang(), "wo_source_required")
         else:
             group_id, slots = _schedule_from_form(con, f)
             new_status = f.get("status") or "active"
@@ -707,6 +713,8 @@ def player_form(pid=None):
                 con.execute(f"UPDATE players SET {', '.join(c + '=?' for c in cols.split(','))} WHERE id=?",
                             vals + (pid,))
                 con.commit()
+                if db.academy_info()["model"] == "private":
+                    __import__("feat_wolves_ops").save_form_fields(con, pid, f)
                 if new_status == "frozen" and old_status != "frozen":
                     db.freeze_player(con, pid)
                 elif old_status == "frozen" and new_status != "frozen":
@@ -719,6 +727,8 @@ def player_form(pid=None):
             cur = con.execute(f"INSERT INTO players ({cols}) VALUES ({','.join('?' * len(vals))})", vals)
             con.commit()
             new_id = cur.lastrowid
+            if db.academy_info()["model"] == "private":
+                __import__("feat_wolves_ops").save_form_fields(con, new_id, f)
             if new_status == "frozen":
                 db.freeze_player(con, new_id)
             # a new player normally means they just paid, start their subscription
@@ -1220,6 +1230,13 @@ def api_attendance_list():
         if _off_sheet(con, p, st, p["id"] in marks):
             continue
         out.append(_tile(con, p, st, marks.get(p["id"])))
+    if db.academy_info()["model"] == "private":          # booked make-ups sit on that day's sheet
+        have = {t["id"] for t in out}
+        for m in con.execute("SELECT player_id FROM makeups WHERE group_id=? AND makeup_date=? "
+                             "AND status IN ('booked','done')", (gid, sdate)).fetchall():
+            mp = con.execute("SELECT * FROM players WHERE id=? AND status!='left'", (m["player_id"],)).fetchone()
+            if mp and mp["id"] not in have:
+                out.append({**_tile(con, mp, st, marks.get(mp["id"])), "makeup": True})
     con.close()
     return jsonify({"players": out, "frozen": frozen, "date": sdate, "training": _group_trains(g, sdate, st)})
 
@@ -1867,6 +1884,8 @@ def finance_page():
                         "sessions": db.coach_month_sessions(con, c["id"], month),
                         "cost": db.coach_month_cost(con, c, month),
                         "salary": db.salary_status(con, c, month),
+                        "hours": db.coach_month_hours(con, c["id"], month),
+                        "unconfirmed": db.coach_unconfirmed_hours(con, c["id"], month),
                         "payouts": con.execute("SELECT * FROM salary_payouts WHERE coach_id=? AND month=? "
                                                "ORDER BY date", (c["id"], month)).fetchall(),
                         "present_today": bool(present_today)})
@@ -1932,6 +1951,7 @@ def coaches_page():
     for c in con.execute("SELECT * FROM coaches ORDER BY active DESC, name").fetchall():
         coaches.append({**dict(c), "days": db.coach_month_sessions(con, c["id"], month),
                         "salary": db.salary_status(con, c, month),
+                        "unconfirmed": db.coach_unconfirmed_hours(con, c["id"], month),
                         "today": con.execute("SELECT check_in FROM coach_attendance WHERE coach_id=? AND session_date=?",
                                              (c["id"], date.today().isoformat())).fetchone()})
     con.close()
@@ -2059,6 +2079,7 @@ def api_coach_me():
 def coaches_delete(cid):
     con = db.get_db()
     has_att = con.execute("SELECT 1 FROM coach_attendance WHERE coach_id=? LIMIT 1", (cid,)).fetchone() or \
+        con.execute("SELECT 1 FROM coach_days WHERE coach_id=? LIMIT 1", (cid,)).fetchone() or \
         con.execute("SELECT 1 FROM salary_payouts WHERE coach_id=? LIMIT 1", (cid,)).fetchone()
     if has_att:
         con.execute("UPDATE coaches SET active=0 WHERE id=?", (cid,))  # keep history
@@ -2549,6 +2570,8 @@ def intake_add():
     birth = _iso(f.get("birth_date")) or ""
     source = f.get("source") if f.get("source") in INTAKE_SOURCES else ""
     referred = _clean(f.get("referred_by"), 80)
+    if kind == "trial" and slug == "wolves" and not source:
+        return jsonify({"error": "invalid", "msg": translate(current_lang(), "wo_source_required")}), 400
     with db.use_academy(slug):
         con = db.get_db()
         try:

@@ -164,6 +164,8 @@
     </div>
   </div>
 
+  {% if academy.model == 'private' %}{% include 'wops/_pending.html' %}{% endif %}
+
   {% if pending %}
   <section class="sheet">
     <div class="sheet-hd"><h2 class="h-sec">{{ t('pending_approval') }}</h2><span class="meta num">{{ pending|length }}</span></div>
