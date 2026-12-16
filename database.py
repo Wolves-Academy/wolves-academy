@@ -1573,6 +1573,21 @@ def coach_month_sessions(con, coach_id, month=None):
         (coach_id, month + "%")).fetchone()["c"]
 
 
+def coach_month_hours(con, coach_id, month=None):
+    """Hours the coach confirmed in the coach portal this month."""
+    month = month or date.today().strftime("%Y-%m")
+    return round(con.execute("SELECT COALESCE(SUM(confirmed_hours),0) h FROM coach_days WHERE coach_id=? "
+                             "AND day LIKE ? AND confirmed_at IS NOT NULL", (coach_id, month + "%")).fetchone()["h"], 2)
+
+
+def coach_unconfirmed_hours(con, coach_id, month=None):
+    """Hours the admin scheduled (up to today) that the coach has not confirmed yet."""
+    month = month or date.today().strftime("%Y-%m")
+    return round(con.execute("SELECT COALESCE(SUM(hours),0) h FROM coach_days WHERE coach_id=? AND day LIKE ? "
+                             "AND day<=? AND confirmed_at IS NULL",
+                             (coach_id, month + "%", date.today().isoformat())).fetchone()["h"], 2)
+
+
 def coach_month_cost(con, coach, month=None):
     """What an active coach costs this month: monthly = fixed; session = sessions x rate.
     Nothing is charged for months before the coach joined."""
@@ -1583,6 +1598,8 @@ def coach_month_cost(con, coach, month=None):
         return 0
     if coach["salary_type"] == "session":
         return coach_month_sessions(con, coach["id"], month) * (coach["salary_amount"] or 0)
+    if coach["salary_type"] == "hour":      # confirmed hours only: unconfirmed scheduled hours pay nothing
+        return round(coach_month_hours(con, coach["id"], month) * (coach["salary_amount"] or 0), 3)
     return coach["salary_amount"] or 0
 
 

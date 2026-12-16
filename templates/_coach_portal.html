@@ -1,0 +1,29 @@
+{# admin panel on the coach page: link, PIN, unlock, hours. Needs `c` and `cp` (portal_info). #}
+<section class="sheet" id="portal">
+  <div class="sheet-hd"><h2 class="h-sec">{{ t('x_cp_admin_title') }}</h2>
+    {% if cp.locked %}<span class="tag tag-bad">{{ t('x_cp_locked_tag') }}</span>{% elif cp.has_pin %}<span class="tag tag-ok">{{ t('x_cp_pin_set') }}</span>{% else %}<span class="tag tag-mute">{{ t('x_cp_pin_none') }}</span>{% endif %}</div>
+  <div class="sheet-bd grid gap-3">
+    {% if request.args.get('cp_error') %}<div class="text-bad text-sm font-semibold" role="alert">{{ t('x_cp_bad_pin') }}</div>{% endif %}
+    {% if cp.url %}
+    <div class="flex gap-2 items-center">
+      <input id="cpUrl" readonly value="{{ cp.url }}" class="inp inp-sm num flex-1 min-w-0" aria-label="{{ t('x_cp_link') }}">
+      <button type="button" class="btn btn-line btn-sm shrink-0" onclick="navigator.clipboard && navigator.clipboard.writeText(document.getElementById('cpUrl').value).finally(()=>toast({{ t('x_cp_copied')|tojson }}))">{{ icon('file','w-4 h-4') }}{{ t('x_cp_copy') }}</button>
+    </div>
+    {% if cp.qr %}<img src="{{ cp.qr }}" alt="QR" class="w-36 h-36 bg-white p-2 rounded">{% endif %}
+    {% else %}<div class="sub">{{ t('x_cp_no_link') }}</div>{% endif %}
+
+    <form method="post" action="/coaches/{{ c.id }}/portal/pin" class="flex gap-2 items-end" autocomplete="off">
+      <label class="field flex-1"><span class="label">{{ t('x_cp_set_pin') }}</span>
+        <input name="pin" type="password" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" required class="inp num tracking-[.3em]" placeholder="0000" autocomplete="off"></label>
+      <button class="btn btn-ink">{{ t('save') }}</button>
+    </form>
+    <div class="sub">{{ t('x_cp_pin_hint') }}</div>
+
+    <div class="flex gap-2 flex-wrap">
+      {% if cp.locked %}<form method="post" action="/coaches/{{ c.id }}/portal/unlock"><button class="btn btn-acc btn-sm">{{ t('x_cp_unlock') }}</button></form>{% endif %}
+      {% if cp.url %}<form method="post" action="/coaches/{{ c.id }}/portal/link" onsubmit="return confirm({{ t('x_cp_regen_q')|tojson }})"><button class="btn btn-line btn-sm">{{ t('x_cp_regen') }}</button></form>{% endif %}
+      <a class="btn btn-line btn-sm" href="/coaches/{{ c.id }}/hours">{{ icon('clock','w-4 h-4') }}{{ t('x_cp_hours_page') }}</a>
+    </div>
+    <div class="sub num">{{ t('x_cp_hours_confirmed', h=cp.hours_month) }}{% if cp.unconfirmed %} · <span class="text-bad font-semibold">{{ t('x_cp_unconfirmed', h=cp.unconfirmed) }}</span>{% endif %}</div>
+  </div>
+</section>
