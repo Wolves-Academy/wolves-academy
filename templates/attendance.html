@@ -177,11 +177,6 @@
     <div class="panel-hd"><h3 id="addTitle">{{ t('add_player') }}</h3>
       <button onclick="closeSheet('addModal')" class="btn btn-line btn-sm btn-icon ms-auto" aria-label="{{ t('close') }}">{{ icon('x','w-4 h-4') }}</button></div>
     <div class="panel-bd space-y-3">
-      <!-- pick a player who already exists: they join this group -->
-      <p class="sub">{{ t('w_add_existing_hint') }}</p>
-      <input id="exSearch" type="search" autocomplete="off" class="inp" placeholder="{{ t('search_player') }}"
-             oninput="renderExisting()" aria-label="{{ t('search_player') }}">
-      <div id="exList" class="rows max-h-[46vh] overflow-y-auto border border-edge rounded"></div>
       <details id="newBox">
         <summary class="sub font-semibold py-2 text-accent">{{ t('w_add_new_instead') }}</summary>
         <div class="space-y-3 pt-2">
@@ -194,6 +189,11 @@
           <button id="npSubmit" onclick="submitAdd()" class="btn btn-line btn-block">{{ t('add') }}</button>
         </div>
       </details>
+      <!-- pick a player who already exists: they join this group -->
+      <p class="sub">{{ t('w_add_existing_hint') }}</p>
+      <input id="exSearch" type="search" autocomplete="off" class="inp" placeholder="{{ t('search_player') }}"
+             oninput="renderExisting()" aria-label="{{ t('search_player') }}">
+      <div id="exList" class="rows max-h-[46vh] overflow-y-auto border border-edge rounded"></div>
     </div>
   </div>
 </div>

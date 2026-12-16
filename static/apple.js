@@ -60,4 +60,11 @@
     t.classList.add('is-down'); var off = function () { t.classList.remove('is-down'); removeEventListener('pointerup', off, true); removeEventListener('pointercancel', off, true); };
     addEventListener('pointerup', off, true); addEventListener('pointercancel', off, true);
   }, { passive: true });
+
+  /* --- 4. opening an inline form brings it into view; its first field gets focus --- */
+  document.addEventListener('toggle', function (e) {
+    var d = e.target; if (!d.open || d.classList.contains('relative')) return;
+    d.scrollIntoView({ block: 'nearest', behavior: reduce ? 'auto' : 'smooth' });
+    var f = d.querySelector('input:not([type=hidden]),select'); if (f && innerWidth >= 640) f.focus({ preventScroll: true });
+  }, true);
 })();
