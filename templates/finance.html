@@ -14,6 +14,7 @@
       <select name="salary_type" class="inp">
         <option value="monthly" {% if c and c.salary_type=='monthly' %}selected{% endif %}>{{ t('salary_monthly') }}</option>
         <option value="session" {% if c and c.salary_type=='session' %}selected{% endif %}>{{ t('salary_session') }}</option>
+        <option value="hour" {% if c and c.salary_type=='hour' %}selected{% endif %}>{{ t('salary_hour') }}</option>
       </select></label>
     <label class="field"><span class="label">{{ t('salary_amount') }}</span>
       <input name="salary_amount" type="number" step="0.5" min="0" value="{{ c.salary_amount if c else '' }}" class="inp num"></label>
@@ -185,7 +186,7 @@
               {% elif s.state == 'partial' %}<span class="tag tag-warn">{{ t('m_partial') }}</span>
               {% elif s.state == 'due' %}<span class="tag tag-bad">{{ t('m_due') }}</span>
               {% else %}<span class="tag tag-mute">{{ t('m_nothing_due') }}</span>{% endif %}</div>
-            <div class="sub num">{{ t('salary_monthly') if c.salary_type=='monthly' else t('salary_session') }} · {{ money(c.salary_amount) }} JD · {{ t('sessions_this_month', n=c.sessions) }}</div>
+            <div class="sub num">{{ t('salary_' ~ c.salary_type) }} · {{ money(c.salary_amount) }} JD · {% if c.salary_type == 'hour' %}{{ t('x_cp_hours_confirmed', h=c.hours) }}{% else %}{{ t('sessions_this_month', n=c.sessions) }}{% endif %}{% if c.unconfirmed %} · <span class="text-bad font-semibold">{{ t('x_cp_unconfirmed', h=c.unconfirmed) }}</span>{% endif %}</div>
             <div class="sub num mt-0.5">{{ t('m_due') }} <b class="text-ink">{{ money(s.due) }}</b> · {{ t('m_paid') }} <b class="text-ink">{{ money(s.paid) }}</b>{% if s.left %} · {{ t('m_left') }} <b class="text-bad">{{ money(s.left) }}</b>{% endif %}</div>
           </div>
           <div class="end">

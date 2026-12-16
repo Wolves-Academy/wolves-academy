@@ -86,8 +86,12 @@ def current_role():
     if role == "coach":
         # a coach whose profile was disabled or whose code changed is logged out
         con = db.get_db()
-        ok = con.execute("SELECT 1 FROM coaches WHERE id=? AND active=1 AND code=?",
-                         (session.get("coach_id"), session.get("coach_code"))).fetchone()
+        if session.get("pin_ver") is not None:     # coach portal session: ends when the PIN/link changes
+            ok = con.execute("SELECT 1 FROM coaches WHERE id=? AND active=1 AND portal_pin_hash IS NOT NULL "
+                             "AND pin_ver=?", (session.get("coach_id"), session.get("pin_ver"))).fetchone()
+        else:
+            ok = con.execute("SELECT 1 FROM coaches WHERE id=? AND active=1 AND code=?",
+                             (session.get("coach_id"), session.get("coach_code"))).fetchone()
         con.close()
         if not ok:
             session.clear()
@@ -1846,6 +1850,8 @@ def finance_page():
                         "sessions": db.coach_month_sessions(con, c["id"], month),
                         "cost": db.coach_month_cost(con, c, month),
                         "salary": db.salary_status(con, c, month),
+                        "hours": db.coach_month_hours(con, c["id"], month),
+                        "unconfirmed": db.coach_unconfirmed_hours(con, c["id"], month),
                         "payouts": con.execute("SELECT * FROM salary_payouts WHERE coach_id=? AND month=? "
                                                "ORDER BY date", (c["id"], month)).fetchall(),
                         "present_today": bool(present_today)})
@@ -1911,6 +1917,7 @@ def coaches_page():
     for c in con.execute("SELECT * FROM coaches ORDER BY active DESC, name").fetchall():
         coaches.append({**dict(c), "days": db.coach_month_sessions(con, c["id"], month),
                         "salary": db.salary_status(con, c, month),
+                        "unconfirmed": db.coach_unconfirmed_hours(con, c["id"], month),
                         "today": con.execute("SELECT check_in FROM coach_attendance WHERE coach_id=? AND session_date=?",
                                              (c["id"], date.today().isoformat())).fetchone()})
     con.close()
@@ -2038,6 +2045,7 @@ def api_coach_me():
 def coaches_delete(cid):
     con = db.get_db()
     has_att = con.execute("SELECT 1 FROM coach_attendance WHERE coach_id=? LIMIT 1", (cid,)).fetchone() or \
+        con.execute("SELECT 1 FROM coach_days WHERE coach_id=? LIMIT 1", (cid,)).fetchone() or \
         con.execute("SELECT 1 FROM salary_payouts WHERE coach_id=? LIMIT 1", (cid,)).fetchone()
     if has_att:
         con.execute("UPDATE coaches SET active=0 WHERE id=?", (cid,))  # keep history

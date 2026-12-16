@@ -41,6 +41,8 @@
     </div>
   </section>
 
+  {% set cp = portal_info(c.id) %}{% include "_coach_portal.html" %}
+
   <div class="grid gap-4 lg:gap-5 lg:grid-cols-2 items-start">
     <section class="sheet">
       <div class="sheet-hd"><h2 class="h-sec">{{ t('w_edit_coach') }}</h2></div>
@@ -54,6 +56,7 @@
             <select name="salary_type" class="inp">
               <option value="monthly" {% if c.salary_type=='monthly' %}selected{% endif %}>{{ t('salary_monthly') }}</option>
               <option value="session" {% if c.salary_type=='session' %}selected{% endif %}>{{ t('salary_session') }}</option>
+              <option value="hour" {% if c.salary_type=='hour' %}selected{% endif %}>{{ t('salary_hour') }}</option>
             </select></label>
           <label class="field"><span class="label">{{ t('salary_amount') }}</span><input name="salary_amount" type="number" step="0.5" min="0" value="{{ c.salary_amount }}" class="inp num"></label>
         </div>
@@ -94,7 +97,7 @@
           {% for d in days %}
           <div class="row" style="min-height:44px">
             <span class="flex-1">{{ dmon(d.session_date, lang) }} <span class="sub num">{{ d.session_date[:4] }}</span></span>
-            <span class="sub">{% if d.check_in %}{{ t('w_in_at', t=d.check_in) }}{% else %}{{ t('w_marked_by_admin') }}{% endif %}{% if d.method %} · {{ {'qr': t('w_via_qr'), 'whatsapp': t('w_via_wa'), 'admin': t('w_via_admin'), 'marks': t('w_via_marks')}.get(d.method, '') }}{% endif %}</span>
+            <span class="sub">{% if d.check_in %}{{ t('w_in_at', t=d.check_in) }}{% else %}{{ t('w_marked_by_admin') }}{% endif %}{% if d.method %} · {{ {'qr': t('w_via_qr'), 'whatsapp': t('w_via_wa'), 'admin': t('w_via_admin'), 'marks': t('w_via_marks'), 'portal': t('x_cp_via_portal')}.get(d.method, '') }}{% endif %}</span>
             <form method="post" action="/coaches/{{ c.id }}/present" onsubmit='return confirm({{ t('w_remove_day_q')|tojson }})'>
               <input type="hidden" name="date" value="{{ d.session_date }}"><input type="hidden" name="back" value="/coaches/{{ c.id }}">
               <button class="btn btn-quiet btn-xs btn-icon" aria-label="{{ t('delete') }}">{{ icon('x','w-3.5 h-3.5') }}</button></form>

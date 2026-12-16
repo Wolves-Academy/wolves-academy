@@ -314,7 +314,8 @@
                 ('/finance','wallet',t('nav_finance'), request.path.startswith('/finance') or request.path.startswith('/payments')),
                 ('/analytics','analytics',t('nav_analytics'), request.path.startswith('/analytics'))] %}
 {% else %}
-  {% set NAV = [('/attendance','attendance',t('nav_attendance'), request.path=='/attendance')] %}
+  {% set NAV = [('/portal','clock',t('x_cp_nav'), request.path.startswith('/portal')),
+                ('/attendance','attendance',t('nav_attendance'), request.path=='/attendance')] %}
 {% endif %}
 
 <!-- laptop: side rail -->

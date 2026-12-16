@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% from "_ui.html" import dmon %}
+{% block title %}{{ t('x_cp_title') }}{% endblock %}
+{% block content %}
+<div class="stack max-w-[520px] mx-auto">
+  <div>
+    <h1 class="h-page">{{ t('x_cp_hello', n=coach.name) }}</h1>
+    <div class="sub mt-1 num">{{ t('x_cp_month_hours', h=month_hours) }}</div>
+  </div>
+
+  {% if ok %}<div class="sheet sheet-bd text-ok text-sm font-semibold" role="status">{{ t('x_cp_ok') }}</div>{% endif %}
+  {% if err %}<div class="sheet sheet-bd text-bad text-sm font-semibold" role="alert">{{ t('x_cp_e_' ~ err, m=cap) }}</div>{% endif %}
+
+  <section class="sheet">
+    <div class="sheet-hd"><h2 class="h-sec">{{ t('x_cp_today') }}</h2><span class="meta num">{{ today }}</span></div>
+    <div class="sheet-bd grid gap-3">
+      {% if not row %}
+        <div class="sub">{{ t('x_cp_no_hours') }}</div>
+      {% else %}
+        <div class="num font-bold text-[28px]">{{ row.hours }} h</div>
+        <div class="sub num">{{ row.start_time }} - {{ row.end_time }}{% if row.note and not row.confirmed_at %} · {{ row.note }}{% endif %}</div>
+        {% if row.confirmed_at %}
+          <div class="flex items-center gap-2 text-ok font-bold">{{ icon('check','w-5 h-5') }}{{ t('x_cp_confirmed', h=row.confirmed_hours) }}</div>
+        {% else %}
+          <form method="post" action="/portal/confirm" class="grid gap-3">
+            <button class="btn btn-acc btn-block !h-14 !text-[17px]">{{ icon('check','w-5 h-5') }}{{ t('x_cp_confirm') }}</button>
+            <details>
+              <summary class="sub cursor-pointer">{{ t('x_cp_adjust') }}</summary>
+              <div class="grid gap-3 mt-3">
+                <label class="field"><span class="label">{{ t('x_cp_hours_inp', m=cap) }}</span>
+                  <input name="hours" type="number" step="0.25" min="0.25" max="{{ cap }}" inputmode="decimal" class="inp num" placeholder="{{ row.hours }}"></label>
+                <label class="field"><span class="label">{{ t('x_cp_note') }}</span><input name="note" maxlength="200" class="inp"></label>
+              </div>
+            </details>
+          </form>
+        {% endif %}
+      {% endif %}
+    </div>
+  </section>
+
+  <section class="sheet">
+    <div class="sheet-hd"><h2 class="h-sec">{{ t('x_cp_groups') }}</h2><span class="meta num">{{ groups|length }}</span></div>
+    <div class="rows">
+      {% for g in groups %}
+      <a href="/attendance?group={{ g.id }}" class="row">
+        <span class="flex-1 min-w-0"><span class="font-bold block truncate">{{ g.name_ar if lang == 'ar' else g.name_en }}</span>
+          <span class="sub num">{{ glabel[g.id] }}</span></span>
+        {{ icon('attendance','w-5 h-5') }}
+      </a>
+      {% else %}<div class="empty">{{ t('x_cp_no_groups') }}</div>{% endfor %}
+    </div>
+  </section>
+
+  <section class="sheet">
+    <div class="sheet-hd"><h2 class="h-sec">{{ t('x_cp_last14') }}</h2></div>
+    <div class="rows">
+      {% for d in recent %}
+      <div class="row" style="min-height:44px">
+        <span class="flex-1">{{ dmon(d.day, lang) }}</span>
+        {% if d.confirmed_at %}<span class="num font-semibold text-ok">{{ d.confirmed_hours }} h</span>
+        {% else %}<span class="num sub">{{ d.hours }} h · {{ t('x_cp_unconf') }}</span>{% endif %}
+      </div>
+      {% else %}<div class="empty">{{ t('x_cp_none14') }}</div>{% endfor %}
+    </div>
+  </section>
+
+  <a href="/logout" class="btn btn-line btn-block">{{ t('x_signout') }}</a>
+</div>
+{% endblock %}

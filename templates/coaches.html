@@ -33,14 +33,17 @@
         {{ initials(c.name) }}
         <a href="/coaches/{{ c.id }}" class="flex-1 min-w-0">
           <div class="font-bold truncate flex items-center gap-2">{{ c.name }} {{ state_tag(c) }}</div>
-          <div class="sub num">{{ t('salary_monthly') if c.salary_type=='monthly' else t('salary_session') }} · {{ money(c.salary_amount) }} JD{% if c.phone %} · {{ c.phone }}{% endif %}</div>
+          <div class="sub num">{{ t('salary_' ~ c.salary_type) }} · {{ money(c.salary_amount) }} JD{% if c.phone %} · {{ c.phone }}{% endif %}</div>
           <div class="sub mt-0.5">
             {% if c.today %}<span class="text-ok font-semibold">{{ t('w_in_at', t=(c.today.check_in or '-')) }}</span>{% else %}<span>{{ t('w_not_in') }}</span>{% endif %}
             · <span class="num">{{ t('w_days_month', n=c.days) }}</span>
+            · {% if c.portal_pin_hash %}<span>{{ t('x_cp_pin_set') }}</span>{% else %}<span>{{ t('x_cp_pin_none') }}</span>{% endif %}
+            {% if c.unconfirmed %}· <span class="text-bad font-semibold num">{{ t('x_cp_unconfirmed', h=c.unconfirmed) }}</span>{% endif %}
             · {{ t('w_last_login') }} <span class="num" data-ago="{{ c.last_login or '' }}">{{ (c.last_login or '')[:10] or t('w_never') }}</span>
           </div>
         </a>
         <div class="end">
+          <a href="/coaches/{{ c.id }}/hours" class="btn btn-line btn-sm btn-icon" aria-label="{{ t('x_cp_hours_page') }}" title="{{ t('x_cp_hours_page') }}">{{ icon('clock','w-4 h-4') }}</a>
           <span class="mid num !text-[20px] tracking-[.12em]">{{ c.code or '-' }}</span>
           {% if c.code %}<button type="button" class="btn btn-line btn-sm btn-icon" onclick="copyCode('{{ c.code }}')" aria-label="{{ t('w_copy_code') }}" title="{{ t('w_copy_code') }}">{{ icon('file','w-4 h-4') }}</button>{% endif %}
         </div>
@@ -61,7 +64,7 @@
         <label class="field"><span class="label">{{ t('coach_phone') }}</span><input name="phone" inputmode="tel" placeholder="07XXXXXXXX" class="inp num"></label>
         <div class="grid grid-cols-2 gap-3">
           <label class="field"><span class="label">{{ t('salary_type') }}</span>
-            <select name="salary_type" class="inp"><option value="monthly">{{ t('salary_monthly') }}</option><option value="session">{{ t('salary_session') }}</option></select></label>
+            <select name="salary_type" class="inp"><option value="monthly">{{ t('salary_monthly') }}</option><option value="session">{{ t('salary_session') }}</option><option value="hour">{{ t('salary_hour') }}</option></select></label>
           <label class="field"><span class="label">{{ t('salary_amount') }}</span><input name="salary_amount" type="number" step="0.5" min="0" class="inp num"></label>
         </div>
         <label class="field"><span class="label">{{ t('w_login_code') }}</span>
