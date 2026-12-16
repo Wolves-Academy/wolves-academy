@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block title %}{{ t('wa_history') }}{% endblock %}
+{% block content %}
+<div class="stack max-w-[820px]">
+  <div class="flex items-end gap-3"><h1 class="h-page">{{ t('wa_history') }}</h1>
+    <a href="/whatsapp" class="btn btn-line btn-sm ms-auto">{{ t('wa_back') }}</a></div>
+  {% if send %}
+  <section class="sheet">
+    <div class="sheet-hd"><h2 class="h-sec">{{ send.group_name }} · {{ send.template_name }}</h2><span class="tag tag-acc">{{ t('wa_cat_' ~ send.category) }}</span></div>
+    <div class="sheet-bd grid grid-cols-4 gap-3">
+      <div><div class="label">{{ t('wa_sent') }}</div><div class="num font-bold">{{ send.sent }}</div></div>
+      <div><div class="label">{{ t('wa_failed') }}</div><div class="num font-bold">{{ send.failed }}</div></div>
+      <div><div class="label">{{ t('wa_skipped_n') }}</div><div class="num font-bold">{{ send.skipped }}</div></div>
+      <div><div class="label">{{ t('wa_est_actual') }}</div><div class="num font-bold" dir="ltr">${{ '%.4f'|format(send.est_cost) }}</div></div>
+    </div>
+    <div class="rows">{% for i in items %}
+      <div class="row"><span class="flex-1">{{ i.player_name }}</span>
+        <span class="sub num" dir="ltr">{{ i.phone }}</span>
+        <span class="tag">{{ t('wa_' ~ i.status) if i.status != 'skipped' else t('wa_skipped_s') }}</span>
+        <span class="sub">{% if i.status == 'skipped' %}{{ t('wa_r_' ~ i.reason) }}{% else %}{{ i.reason }}{% endif %}</span></div>
+    {% endfor %}</div>
+  </section>
+  {% else %}
+  <section class="sheet"><div class="rows">
+    {% for s in sends %}
+    <a class="row" href="/whatsapp/history/{{ s.id }}"><span class="flex-1">{{ s.group_name }} · {{ s.template_name }}</span>
+      <span class="sub num">{{ s.created_at[:16] }}</span><span class="num">{{ s.sent }}/{{ s.recipients }}</span>
+      <span class="num sub" dir="ltr">${{ '%.4f'|format(s.est_cost) }}</span></a>
+    {% else %}<div class="empty">{{ t('wa_history_none') }}</div>{% endfor %}
+  </div></section>
+  {% endif %}
+</div>
+{% endblock %}
