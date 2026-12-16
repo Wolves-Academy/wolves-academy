@@ -212,6 +212,8 @@
       </div>
     </section>
 
+    {% if academy.model == 'private' %}{% include 'wops/_card.html' %}{% endif %}
+
     <!-- freezes -->
     <section class="sheet">
       <div class="sheet-hd"><h2 class="h-sec">{{ t('p_freezes') }}</h2></div>

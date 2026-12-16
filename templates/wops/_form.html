@@ -1,0 +1,27 @@
+{% set fv = form if form and form.get('source') is not none else None %}
+{% set src = fv.get('source') if fv else (player.source if player else '') %}
+{% set rname = fv.get('referred_by_name') if fv else (player.referred_by_name if player else '') %}
+{% set rid = fv.get('referred_by_id') if fv else (player.referred_by_id if player else '') %}
+{% set is_trial = (fv.get('lead_trial') if fv else (player and player.lead == 'trial')) %}
+<section class="sheet">
+  <div class="sheet-hd"><h2 class="h-sec">{{ t('wo_heard') }}</h2></div>
+  <div class="sheet-bd grid gap-4 sm:grid-cols-2 items-end">
+    <label class="field"><span class="label">{{ t('x_source') }}</span>
+      <select name="source" id="woSource" class="inp">
+        <option value="">-</option>
+        {% for s in wops.sources %}<option value="{{ s }}" {% if src == s %}selected{% endif %}>{{ t('x_src_' ~ s) }}</option>{% endfor %}
+      </select></label>
+    <label class="field"><span class="label">{{ t('x_referred') }}</span>
+      <input name="referred_by_name" id="woRef" list="woPeople" value="{{ rname or '' }}" class="inp" autocomplete="off">
+      <input type="hidden" name="referred_by_id" id="woRefId" value="{{ rid or '' }}">
+      <datalist id="woPeople">{% for q in wops.people() %}<option value="{{ q.full_name }}" data-id="{{ q.id }}"></option>{% endfor %}</datalist></label>
+    <label class="check !py-0 h-[44px]"><input type="checkbox" name="lead_trial" {% if is_trial %}checked{% endif %}> {{ t('wo_is_trial') }}</label>
+    <div class="sub">{{ t('wo_trial_hint') }}</div>
+  </div>
+</section>
+<script>
+document.getElementById('woRef').addEventListener('input', function(){
+  const o = [...document.querySelectorAll('#woPeople option')].find(x => x.value === this.value);
+  document.getElementById('woRefId').value = o ? o.dataset.id : '';
+});
+</script>

@@ -1089,14 +1089,56 @@ def sub_progress(con, sub, settings=None):
     return out
 
 
+def _makeup_pairs(con, sub, settings, skip):
+    """[(missed, makeup)] booked/done make-ups of this subscription that still hold (not on a closed or
+    frozen day). Private-session academies only: any other academy costs zero queries."""
+    if ACADEMIES[_ACAD.get()]["model"] != "private":
+        return []
+    allm = _cached(con, ("makeups", _ACAD.get()), lambda c: _group(c.execute(
+        "SELECT sub_id, missed_date, makeup_date FROM makeups WHERE status IN ('booked','done')").fetchall(),
+        "sub_id"))
+    rows = allm.get(sub["id"], []) if allm is not None else con.execute(
+        "SELECT missed_date, makeup_date FROM makeups WHERE sub_id=? AND status IN ('booked','done')",
+        (sub["id"],)).fetchall()
+    closed = closed_dates(settings) if rows else ()
+    pairs = [(_d(r["missed_date"]), _d(r["makeup_date"])) for r in rows]
+    return [(m, u) for m, u in pairs if u not in closed and not (skip and skip(u))]
+
+
+def _makeup_on_mark(con, player_id, d, status):
+    """Attendance hook (private academies): present on a make-up date = done; a missed date that is no
+    longer absent loses its make-up."""
+    if ACADEMIES[_ACAD.get()]["model"] != "private":
+        return
+    if status == "present":
+        con.execute("UPDATE makeups SET status='done' WHERE player_id=? AND makeup_date=? AND status='booked'",
+                    (player_id, d))
+    else:
+        con.execute("UPDATE makeups SET status='booked' WHERE player_id=? AND makeup_date=? AND status='done'",
+                    (player_id, d))
+    if status != "absent":
+        con.execute("UPDATE makeups SET status='cancelled' WHERE player_id=? AND missed_date=? AND status='booked'",
+                    (player_id, d))
+    con.commit()
+
+
 def _sub_progress(con, sub, settings=None):
     settings = settings or get_settings()
     total = int(sub["sessions_total"] or 0)
     # legacy: freezes before player_freezes existed shifted the calendar by N days
     paused = int(sub["paused_days"]) if ("paused_days" in sub.keys() and sub["paused_days"]) else 0
     today = date.today()
-    sched = session_dates(sub["start_date"], total, settings, player_skipper(con, sub["player_id"], settings),
+    skip = player_skipper(con, sub["player_id"], settings)
+    mk = _makeup_pairs(con, sub, settings, skip)
+    if mk:      # a missed session with a make-up is skipped, the make-up date joins the schedule, first N win
+        missed = {m for m, _ in mk}
+        skip = (lambda d, s0=skip: d in missed or bool(s0 and s0(d)))
+    sched = session_dates(sub["start_date"], total + len(mk), settings, skip,
                           player_weekdays(con, sub["player_id"]))
+    if mk:
+        sched = sorted(set(sched) | {u for _, u in mk})[:total]
+    else:
+        sched = sched[:total]
     if sched:
         expiry_iso = (sched[-1] + timedelta(days=paused)).isoformat()
         cutoff = today - timedelta(days=paused)
@@ -1278,6 +1320,8 @@ def delete_subscription(con, sub_id, drop_payments=True):
     """Delete a subscription (e.g. added by mistake). Optionally remove its payments
     so revenue isn't inflated by the false entry."""
     sub = con.execute("SELECT player_id FROM subscriptions WHERE id=?", (sub_id,)).fetchone()
+    if ACADEMIES[_ACAD.get()]["model"] == "private":
+        con.execute("DELETE FROM makeups WHERE sub_id=?", (sub_id,))
     if drop_payments:
         con.execute("DELETE FROM payments WHERE subscription_id=?", (sub_id,))
     else:
@@ -1314,6 +1358,8 @@ def reset_finance(con, include_recurring=False):
 
 def delete_player(con, player_id):
     """Permanently remove a player and everything linked to them."""
+    if ACADEMIES[_ACAD.get()]["model"] == "private":
+        con.execute("DELETE FROM makeups WHERE player_id=?", (player_id,))
     con.execute("DELETE FROM attendance WHERE player_id=?", (player_id,))
     con.execute("DELETE FROM payments WHERE player_id=?", (player_id,))
     con.execute("DELETE FROM subscriptions WHERE player_id=?", (player_id,))
@@ -1338,6 +1384,7 @@ def mark_attendance(con, player_id, session_date, group_id, status, marked_by=""
         if existing:
             con.execute("DELETE FROM attendance WHERE id=?", (existing["id"],))
         con.commit()
+        _makeup_on_mark(con, player_id, session_date, "none")
         return {"status": "none", "unpaid": False, "trial": False}
 
     unpaid = 0
@@ -1368,6 +1415,7 @@ def mark_attendance(con, player_id, session_date, group_id, status, marked_by=""
             (player_id, session_date, group_id, status, marked_by, now, unpaid, trial),
         )
     con.commit()
+    _makeup_on_mark(con, player_id, session_date, status)
     return {"status": status, "unpaid": bool(unpaid), "trial": bool(trial)}
 
 

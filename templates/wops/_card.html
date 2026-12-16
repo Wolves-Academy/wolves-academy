@@ -1,0 +1,32 @@
+{% set w = wops.card(p.id) if wops else None %}
+{% if w %}
+<section class="sheet">
+  <div class="sheet-hd"><h2 class="h-sec">{{ t('wo_referrals') }}: <span class="num">{{ w.ref.total }}</span></h2>
+    {% if w.ref.total %}<span class="meta num">{{ t('wo_joined_n', n=w.ref.joined) }}</span>{% endif %}</div>
+  {% if p.source or p.referred_by_name %}
+  <div class="sub px-4 pb-2">{% if p.source %}{{ t('wo_heard') }}: {{ t('x_src_' ~ p.source) }}{% endif %}
+    {% if p.referred_by_name %} · {{ t('wo_referred_by') }}: {% if p.referred_by_id %}<a href="/players/{{ p.referred_by_id }}" class="underline">{{ p.referred_by_name }}</a>{% else %}{{ p.referred_by_name }}{% endif %}{% endif %}</div>
+  {% endif %}
+</section>
+{% if w.makeups %}
+<section class="sheet">
+  <div class="sheet-hd"><h2 class="h-sec">{{ t('wo_makeups') }}</h2></div>
+  <div class="rows">
+    {% for m in w.makeups %}
+    <div class="row" style="min-height:42px">
+      <span class="text-[13.5px] num">{{ m.makeup_date }}</span>
+      <span class="sub">{{ m.gname or '' }} {{ m.slot }} · {{ t('wo_for') }} <span class="num">{{ m.missed_date }}</span></span>
+      <span class="end">
+        <span class="tag {{ 'tag-ok' if m.status == 'done' else 'tag-acc' }}">{{ t('wo_st_' ~ m.status) }}</span>
+        {% if m.status == 'booked' %}<button class="btn btn-line btn-sm" onclick="woCancel({{ m.id }})">{{ t('wo_cancel') }}</button>{% endif %}
+      </span>
+    </div>
+    {% endfor %}
+  </div>
+</section>
+<script>
+async function woCancel(id){ if(!confirm({{ t('wo_cancel_q')|tojson }})) return;
+  const r = await fetch('/api/makeups/'+id+'/cancel',{method:'POST'}); if(r.ok) location.reload(); }
+</script>
+{% endif %}
+{% endif %}
