@@ -54,15 +54,16 @@ def _now():
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
 
 
-def too_many_failures(academy):
+def too_many_failures(academy, prefix="ip:"):
     """True while this IP (or the whole academy) has too many wrong codes in the window."""
     since = (datetime.now(timezone.utc) - timedelta(minutes=WINDOW_MIN)).strftime("%Y-%m-%dT%H:%M:%S")
     with db.use_academy(academy):
         con = db.get_db()
         try:
             ip_n = con.execute("SELECT COUNT(*) c FROM login_attempts WHERE key=? AND at>?",
-                               (client_ip(), since)).fetchone()["c"]
-            all_n = con.execute("SELECT COUNT(*) c FROM login_attempts WHERE at>?", (since,)).fetchone()["c"]
+                               (prefix + client_ip(), since)).fetchone()["c"]
+            all_n = con.execute("SELECT COUNT(*) c FROM login_attempts WHERE key LIKE 'ip:%' AND at>?",
+                                (since,)).fetchone()["c"]
         finally:
             con.close()
     return ip_n >= FAIL_LIMIT_IP or all_n >= FAIL_LIMIT_ALL
@@ -72,7 +73,7 @@ def record_failure(academy, key=None):
     with db.use_academy(academy):
         con = db.get_db()
         try:
-            con.execute("INSERT INTO login_attempts (key, at) VALUES (?,?)", (key or client_ip(), _now()))
+            con.execute("INSERT INTO login_attempts (key, at) VALUES (?,?)", (key or "ip:" + client_ip(), _now()))
             con.execute("DELETE FROM login_attempts WHERE at<?",
                         ((datetime.now(timezone.utc) - timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%S"),))
             con.commit()
@@ -99,6 +100,10 @@ def init(app):
         # 1. academy comes from the signed session only
         slug = session.get("academy")
         db.set_academy(slug if slug in db.ACADEMIES else "amman")
+        if request.method not in ("GET", "HEAD", "OPTIONS"):
+            claimed = request.headers.get("X-Academy") or request.form.get("_academy")
+            if claimed and session.get("academy") and claimed != session.get("academy"):
+                return jsonify({"error": "academy_changed"}), 409   # a stale tab of the other academy
         # 2. refuse cross-site writes (browsers always send Sec-Fetch-Site or Origin on them)
         if request.method not in ("GET", "HEAD", "OPTIONS"):
             site = request.headers.get("Sec-Fetch-Site")

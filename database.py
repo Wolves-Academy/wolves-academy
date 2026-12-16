@@ -278,7 +278,7 @@ _SUM_EQ = re.compile(r"SUM\(\s*([\w.]+)\s*=\s*'([^']*)'\s*\)", re.I)
 _TABLES = ("coach_attendance", "checkin_tokens", "coach_logins", "salary_payouts", "player_freezes",
            "subscriptions", "attendance", "payments", "settings", "expenses", "players", "coaches",
            "groups", "events", "login_attempts", "packages", "trials", "makeups", "coach_days",
-           "wa_sends", "wa_send_items", "cliq_bills")
+           "wa_sends", "wa_send_items")
 _TABLE_RE = re.compile(r"(?<![\w.])(" + "|".join(_TABLES) + r")(?!\w)")
 
 # Feature modules add their own tables/migrations through this registry (see feat_*.py):
@@ -308,8 +308,24 @@ def _rebuild_table_re():
     _pg_sql.cache_clear()
 
 
+def strip_comments(sql):
+    """Remove `-- line comments` that sit outside 'string literals' (an apostrophe in a comment must not open a string)."""
+    out = []
+    for line in sql.split("\n"):
+        in_str, cut = False, None
+        for i, ch in enumerate(line):
+            if ch == "'":
+                in_str = not in_str
+            elif not in_str and line.startswith("--", i):
+                cut = i
+                break
+        out.append(line if cut is None else line[:cut])
+    return "\n".join(out)
+
+
 def _qualify(sql, schema):
     """Prefix every table name with its schema, leaving 'string literals' untouched."""
+    sql = strip_comments(sql)
     parts = re.split(r"('(?:[^']|'')*')", sql)
     return "".join(p if i % 2 else _TABLE_RE.sub(schema + r".\1", p) for i, p in enumerate(parts))
 
@@ -369,12 +385,21 @@ class _PgConn:
             self.execute(sql, p)
 
     def executescript(self, script):
-        for stmt in (x.strip() for x in script.split(";")):
-            if stmt and not all(l.strip().startswith("--") or not l.strip() for l in stmt.splitlines()):
+        for stmt in (x.strip() for x in strip_comments(script).split(";")):
+            if stmt:
                 self.execute(stmt)
 
     def commit(self):
         pass                                          # autocommit: every statement is saved at once
+
+    def rollback(self):
+        pass
+
+    def rollback(self):
+        pass
+
+    def rollback(self):
+        pass
 
     def close(self):
         _pg_pool().putconn(self.raw)
@@ -457,6 +482,70 @@ def copy_from(src_url):
     return done
 
 
+@contextlib.contextmanager
+def atomic(con):
+    """All-or-nothing block: BEGIN..COMMIT on Postgres (safe on the transaction pooler: one backend per
+    transaction), a normal transaction on SQLite. Use for multi-row writes (convert, make-up, send)."""
+    if isinstance(con, _PgConn):
+        with con.raw.transaction():
+            yield con
+    else:
+        try:
+            yield con
+            con.commit()
+        except Exception:
+            con.rollback()
+            raise
+
+
+@contextlib.contextmanager
+def atomic(con):
+    """All-or-nothing block: BEGIN..COMMIT on Postgres (safe on the transaction pooler: one backend per
+    transaction), a normal transaction on SQLite. Use for multi-row writes (convert, make-up, send)."""
+    if isinstance(con, _PgConn):
+        with con.raw.transaction():
+            yield con
+    else:
+        try:
+            yield con
+            con.commit()
+        except Exception:
+            con.rollback()
+            raise
+
+
+@contextlib.contextmanager
+def atomic(con):
+    """All-or-nothing block: BEGIN..COMMIT on Postgres (safe on the transaction pooler: one backend per
+    transaction), a normal transaction on SQLite. Use for multi-row writes (convert, make-up, send)."""
+    if isinstance(con, _PgConn):
+        with con.raw.transaction():
+            yield con
+    else:
+        try:
+            yield con
+            con.commit()
+        except Exception:
+            con.rollback()
+            raise
+
+
+@contextlib.contextmanager
+def atomic(con):
+    """All-or-nothing block: BEGIN..COMMIT on Postgres (safe on the transaction pooler: one backend per
+    transaction), a normal transaction on SQLite. Use for multi-row writes (convert, make-up, send)."""
+    if isinstance(con, _PgConn):
+        with con.raw.transaction():
+            yield con
+    else:
+        try:
+            yield con
+            con.commit()
+        except Exception:
+            con.rollback()
+            raise
+
+
 def _columns(con, table):
     if is_postgres():
         return {r["column_name"] for r in con.execute(
@@ -475,9 +564,41 @@ ACADEMY_DEFAULTS = {
 }
 
 
+def _src(fn):
+    import inspect
+    try:
+        return inspect.getsource(fn)
+    except (OSError, TypeError):
+        return getattr(fn, "__qualname__", "")
+
+
+def _src(fn):
+    import inspect
+    try:
+        return inspect.getsource(fn)
+    except (OSError, TypeError):
+        return getattr(fn, "__qualname__", "")
+
+
+def _src(fn):
+    import inspect
+    try:
+        return inspect.getsource(fn)
+    except (OSError, TypeError):
+        return getattr(fn, "__qualname__", "")
+
+
+def _src(fn):
+    import inspect
+    try:
+        return inspect.getsource(fn)
+    except (OSError, TypeError):
+        return getattr(fn, "__qualname__", "")
+
+
 def _schema_version():
     import hashlib
-    h = hashlib.sha1((SCHEMA + "".join(EXTRA_SCHEMA) + "".join(getattr(f, "__qualname__", "") for f in EXTRA_MIGRATIONS)
+    h = hashlib.sha1((SCHEMA + "".join(EXTRA_SCHEMA) + "".join(_src(f) for f in EXTRA_MIGRATIONS) + _src(_migrate)
                       + getattr(sys.modules[__name__], "MIGRATE_REV", "")).encode()).hexdigest()[:8]
     return f"{SCHEMA_V}.{h}"
 
@@ -487,18 +608,37 @@ def init_db(academy=None):
         with use_academy(academy):
             return init_db()
     con = get_db()
-    if is_postgres() and _schema() != "public":
-        con.execute("CREATE SCHEMA IF NOT EXISTS " + _schema())
+    try:
+        if is_postgres() and _schema() != "public":
+            con.execute("CREATE SCHEMA IF NOT EXISTS " + _schema())
+        if _is_current(con):
+            return                # ~30 round trips saved on every serverless cold start
+        if isinstance(con, _PgConn):
+            # one cold start at a time: DDL + data setup in a single transaction under an advisory lock
+            with con.raw.transaction():
+                con.raw.execute("SET LOCAL lock_timeout = '15s'")
+                con.raw.execute("SELECT pg_advisory_xact_lock(%s)", (7340 + list(ACADEMIES).index(_ACAD.get()),))
+                if not _is_current(con):
+                    _init_body(con)
+        else:
+            _init_body(con)
+    finally:
+        con.close()
+
+
+def _is_current(con):
+    if isinstance(con, _PgConn) and not con.execute(
+            "SELECT 1 FROM information_schema.tables WHERE table_schema=? AND table_name='settings'",
+            (_schema(),)).fetchone():
+        return False                       # no tables yet (a failing query would abort the init transaction)
     try:
         row = con.execute("SELECT data FROM settings WHERE id=1").fetchone()
-        if row and json.loads(row["data"]).get("schema_v") == _schema_version():
-            con.close()   # ~30 round trips saved on every serverless cold start
-            return
     except Exception:
-        try:
-            con.rollback()   # Postgres: the failed query (no tables yet) aborts the transaction
-        except Exception:
-            pass
+        return False                       # no tables yet (SQLite: error; Postgres: caught by the schema probe)
+    return bool(row and json.loads(row["data"]).get("schema_v") == _schema_version())
+
+
+def _init_body(con):
     con.executescript(SCHEMA)
     _migrate(con)
     for extra in EXTRA_SCHEMA:
@@ -513,9 +653,7 @@ def init_db(academy=None):
     if con.execute("SELECT COUNT(*) c FROM settings").fetchone()["c"] == 0:
         first = dict(DEFAULT_SETTINGS)
         first.update(ACADEMY_DEFAULTS.get(_ACAD.get(), {}))
-        pin = os.environ.get(_ACAD.get().upper() + "_ADMIN_PIN")
-        if pin:
-            first["admin_pin"] = pin
+        first["admin_pin"] = os.environ.get(_ACAD.get().upper() + "_ADMIN_PIN") or first["admin_pin"]
         if _ACAD.get() != "amman":
             first["wolves_pricing"] = True        # the one-time Amman price reset must not run here
         con.execute("INSERT INTO settings (id, data) VALUES (1, ?)", (json.dumps(first, ensure_ascii=False),))
@@ -546,13 +684,16 @@ def init_db(academy=None):
                     "AND NOT EXISTS (SELECT 1 FROM subscriptions s WHERE s.player_id=players.id)")
         data["trial_fix"] = True
         changed = True
+    env_pin = os.environ.get(_ACAD.get().upper() + "_ADMIN_PIN")
+    if env_pin and data.get("admin_pin") in ("0000", "1234", "", None) and data.get("admin_pin") != env_pin:
+        data["admin_pin"] = env_pin          # a default PIN never survives once the host sets a real one
+        changed = True
     if data.get("schema_v") != _schema_version():
         data["schema_v"] = _schema_version()
         changed = True
     if changed:
         con.execute("UPDATE settings SET data=? WHERE id=1", (json.dumps(data, ensure_ascii=False),))
     con.commit()
-    con.close()
 
 
 def _migrate(con):
@@ -588,17 +729,14 @@ def _migrate(con):
     scols = _columns(con, "subscriptions")
     if "paused_days" not in scols:
         con.execute("ALTER TABLE subscriptions ADD COLUMN paused_days INTEGER DEFAULT 0")
-    try:
-        ecols = _columns(con, "expenses")
-        if ecols and "recurring" not in ecols:
-            con.execute("ALTER TABLE expenses ADD COLUMN recurring INTEGER DEFAULT 0")
-        if ecols and "end_date" not in ecols:
-            con.execute("ALTER TABLE expenses ADD COLUMN end_date TEXT")
-        if ecols and "qty" not in ecols:
-            con.execute("ALTER TABLE expenses ADD COLUMN qty REAL DEFAULT 1")
-            con.execute("ALTER TABLE expenses ADD COLUMN unit_price REAL")
-    except Exception:
-        pass
+    ecols = _columns(con, "expenses")
+    if ecols and "recurring" not in ecols:
+        con.execute("ALTER TABLE expenses ADD COLUMN recurring INTEGER DEFAULT 0")
+    if ecols and "end_date" not in ecols:
+        con.execute("ALTER TABLE expenses ADD COLUMN end_date TEXT")
+    if ecols and "qty" not in ecols:
+        con.execute("ALTER TABLE expenses ADD COLUMN qty REAL DEFAULT 1")
+        con.execute("ALTER TABLE expenses ADD COLUMN unit_price REAL")
     if is_postgres():
         # Supabase also serves every public table over its web API; with row level security on
         # and no policies that API sees nothing, while this app (the table owner) is unaffected
@@ -618,15 +756,16 @@ def _migrate(con):
         "AND (f.end_date IS NULL OR attendance.session_date < f.end_date))")
 
 
-_SETTINGS = {"at": 0.0, "data": None, "key": None}
+_SETTINGS = {}      # (db url, file, academy) -> (time, json); one entry per academy, never swapped
 
 
 def get_settings():
     # settings are read by nearly every helper; on a remote database a 5-second copy saves
     # dozens of round trips per page (ponytail: per-process cache, 5s staleness across workers)
     key = (_pg_url(), sqlite_path(), _ACAD.get())
-    if _SETTINGS["data"] is not None and _SETTINGS["key"] == key and time.time() - _SETTINGS["at"] < 5:
-        return json.loads(_SETTINGS["data"])
+    hit = _SETTINGS.get(key)
+    if hit and time.time() - hit[0] < 5:
+        return json.loads(hit[1])
     con = get_db()
     row = con.execute("SELECT data FROM settings WHERE id=1").fetchone()
     con.close()
@@ -634,7 +773,7 @@ def get_settings():
     data.update(ACADEMY_DEFAULTS.get(_ACAD.get(), {}))
     if row:
         data.update(json.loads(row["data"]))
-    _SETTINGS.update(at=time.time(), data=json.dumps(data), key=key)
+    _SETTINGS[key] = (time.time(), json.dumps(data))
     return data
 
 
@@ -643,7 +782,7 @@ def save_settings(data):
     con.execute("UPDATE settings SET data=? WHERE id=1", (json.dumps(data, ensure_ascii=False),))
     con.commit()
     con.close()
-    _SETTINGS["data"] = None
+    _SETTINGS.pop((_pg_url(), sqlite_path(), _ACAD.get()), None)
 
 
 # ---------- business helpers ----------

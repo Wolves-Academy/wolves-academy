@@ -180,6 +180,9 @@ def login():
                 con = db.get_db()
                 try:
                     is_admin = security.same(pin, st.get("admin_pin"))
+                    if is_admin and os.environ.get("VERCEL") and str(st.get("admin_pin")) in ("0000", "1234"):
+                        is_admin = False       # online, a default PIN never opens the admin screens
+                        error = translate(current_lang(), "x_default_pin")
                     coach = None if is_admin else db.coach_by_code(con, pin)
                     if coach:
                         # every coach has a personal code, so each login is tracked by name
@@ -198,7 +201,7 @@ def login():
                 session.permanent = True
                 return redirect(nxt if nxt.startswith("/checkin/") else url_for("attendance_page"))
         security.record_failure(store)
-        error = translate(current_lang(), "wrong_pin")
+        error = error or translate(current_lang(), "wrong_pin")
     return render_template("login.html", error=error, chosen=chosen)
 
 
@@ -262,7 +265,8 @@ def inject_globals():
         "dir": "rtl" if lang == "ar" else "ltr",
         "t": lambda key, **kw: translate(lang, key, **kw),
         "wa_num": jordan_wa_number,
-        "BUILD": BUILD, "ASSET_V": ASSET_V,
+        "BUILD": BUILD, "ASSET_V": ASSET_V, "academy_slug": session.get("academy") or "",
+        "academy": db.academy_info(),
         "coach_name": session.get("coach_name") if current_role() == "coach" else None,
         "logo_svg_uri": LOGO_SVG_URI,
     }
@@ -2492,7 +2496,7 @@ def intake_groups():
     if current_role() != "intake" and current_role() != "admin":
         return jsonify({"error": "auth"}), 401
     slug = request.args.get("academy")
-    if slug not in db.ACADEMIES:
+    if slug not in db.ACADEMIES or (current_role() == "admin" and slug != db.current_academy()):
         return jsonify({"error": "academy"}), 400
     with db.use_academy(slug):
         con = db.get_db()
@@ -2513,8 +2517,8 @@ def intake_add():
         return jsonify({"error": "auth"}), 401
     f = request.form
     slug = f.get("academy")
-    if slug not in db.ACADEMIES:
-        return jsonify({"error": "academy"}), 400
+    if slug not in db.ACADEMIES or (current_role() == "admin" and slug != db.current_academy()):
+        return jsonify({"error": "academy"}), 400      # an admin adds to their own academy only
     kind = "trial" if f.get("kind") == "trial" else "player"
     name = " ".join(_clean(f.get("full_name"), 80).split())
     phone = re.sub(r"[^\d+]", "", f.get("phone") or "")[:16]
@@ -2562,9 +2566,24 @@ for _name in FEATURES:
             raise
 
 # idempotent, also covers WSGI hosting where __main__ never runs
+def _init_academy(slug):
+    try:
+        db.init_db(slug)
+    except Exception as e:  # noqa: BLE001 - one academy failing must not take the other down
+        if slug == "amman":
+            raise
+        print("[startup] wolves unavailable:", type(e).__name__)
+        _WOLVES_DOWN.append(str(e))
+
+
+_WOLVES_DOWN = []
 try:
-    db.init_db()                       # amman (the live academy) first, then the new one
-    db.init_db("wolves")
+    if os.environ.get("VERCEL_ENV") == "preview" and not os.environ.get("WSA_PREVIEW_DB_OK"):
+        # a preview deploy must never migrate the production database by accident
+        raise RuntimeError("Preview deployments need their own database: set DATABASE_URL for the Preview "
+                           "environment only, then set WSA_PREVIEW_DB_OK=1 there.")
+    _init_academy("amman")             # the live academy first, then the new one
+    _init_academy("wolves")
     # moving databases: MIGRATE_FROM_URL = the old database; its data is copied in once,
     # while the new one is still empty. A failed copy blocks the app instead of running empty.
     if os.environ.get("MIGRATE_FROM_URL"):

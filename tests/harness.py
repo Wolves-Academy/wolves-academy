@@ -13,6 +13,13 @@ import tempfile
 from datetime import date, timedelta
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# never let a test run against a real database: DROP SCHEMA below would wipe it
+_u = os.environ.get("DATABASE_URL", "")
+if _u and not any(h in _u for h in ("127.0.0.1", "localhost", "[::1]")) and not os.environ.get("WSA_TEST_DB_OK"):
+    sys.exit("REFUSED: DATABASE_URL is not local. Unset it, or set WSA_TEST_DB_OK=1 for a throwaway database.")
+if not os.environ.get("WSA_TEST_DB_OK"):
+    os.environ.pop("DATABASE_URL", None)
+    os.environ.pop("POSTGRES_URL", None)
 sys.path.insert(0, ROOT)
 os.chdir(ROOT)
 import database as db  # noqa: E402

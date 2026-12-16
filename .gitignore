@@ -27,3 +27,5 @@ review/
 
 # production credentials, never commit
 .env*
+
+*.db
