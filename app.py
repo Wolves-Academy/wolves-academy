@@ -20,6 +20,7 @@ from flask import (Flask, abort, jsonify, redirect, render_template, request,
                    send_file, session, url_for)
 
 import database as db
+import security
 import excel_io
 import assistant as ai
 from i18n import translate
@@ -43,6 +44,7 @@ app.secret_key = (os.environ.get("WSA_SECRET") or os.environ.get("SUPABASE_JWT_S
                   or (hashlib.sha256(("wsa:" + db._pg_url()).encode()).hexdigest() if db._pg_url() else None)
                   or "wolves-sports-academy-local-secret-2026")
 app.json.ensure_ascii = False
+security.init(app)
 
 # bump this string whenever the UI changes so you can confirm a fresh load
 BUILD = "v1 · 2026-10-21"
@@ -72,21 +74,15 @@ DAY_AR = {"Sunday": "الأحد", "Monday": "الاثنين", "Tuesday": "الث
 
 # ---------------- auth ----------------
 
-def is_local_request():
-    """True only for the laptop itself. Tunnel traffic arrives from 127.0.0.1 too,
-    so anything with Cloudflare headers or a non-local Host is treated as remote."""
-    if request.remote_addr not in ("127.0.0.1", "::1"):
-        return False
-    if request.headers.get("Cf-Connecting-Ip") or request.headers.get("Cf-Ray"):
-        return False
-    host = (request.host or "").split(":")[0]
-    return host in ("127.0.0.1", "localhost", "::1")
+is_local_request = security.is_local_request   # laptop only; never on Vercel or behind a proxy header
 
 
 def current_role():
     if is_local_request():
         return "admin"
     role = session.get("role")
+    if role == "intake":
+        return "intake"
     if role == "coach":
         # a coach whose profile was disabled or whose code changed is logged out
         con = db.get_db()
@@ -121,9 +117,19 @@ def require_role(*roles):
     return deco
 
 
+def _back(default):
+    """The page the user came from, only when it is on this site."""
+    ref = urllib.parse.urlparse(request.referrer or "")
+    if ref.netloc == request.host:
+        return security.safe_local(ref.path + ("?" + ref.query if ref.query else ""), default)
+    return default
+
+
 @app.route("/healthz")
 def healthz():
     """Where the app runs vs where the database is, and one round trip's cost (no secrets)."""
+    if current_role() != "admin":
+        return jsonify({"ok": True})
     import time as _t
     con = db.get_db()
     ms = []
@@ -132,10 +138,8 @@ def healthz():
         con.execute("SELECT 1").fetchone()
         ms.append(round((_t.perf_counter() - t0) * 1000, 1))
     con.close()
-    host = urllib.parse.urlparse(db._pg_url()).hostname if db.is_postgres() else "sqlite"
-    import time as _t2
-    return jsonify({"app_region": os.environ.get("VERCEL_REGION", "local"), "db_host": host, "db_ms": ms,
-                    "now": datetime.now().isoformat(timespec="seconds"), "tz": _t2.tzname[0]})
+    return jsonify({"ok": True, "app_region": os.environ.get("VERCEL_REGION", "local"), "db_ms": ms,
+                    "academy": db.current_academy(), "now": datetime.now().isoformat(timespec="seconds")})
 
 
 @app.route("/sw.js")
@@ -155,27 +159,47 @@ def manifest():
 @app.route("/login", methods=["GET", "POST"])
 def login():
     error = None
+    chosen = request.values.get("academy")
+    chosen = chosen if chosen in ("amman", "wolves", "intake") else (session.get("academy") or "amman")
     if request.method == "POST":
         pin = (request.form.get("pin") or "").strip()
-        st = db.get_settings()
-        if pin == str(st.get("admin_pin")):
-            session["role"] = "admin"
-            session.permanent = True
-            return redirect(request.args.get("next") or url_for("dashboard"))
-        con = db.get_db()
-        coach = db.coach_by_code(con, pin)
-        if coach:
-            # every coach has a personal code, so each login is tracked by name
-            db.record_coach_login(con, coach["id"], request.headers.get("Cf-Connecting-Ip") or request.remote_addr)
-            con.close()
-            session.clear()
-            session.update(role="coach", coach_id=coach["id"], coach_code=coach["code"], coach_name=coach["name"])
-            session.permanent = True
-            nxt = request.args.get("next") or ""
-            return redirect(nxt if nxt.startswith("/checkin/") else url_for("attendance_page"))
-        con.close()
+        nxt = security.safe_local(request.args.get("next"), "")
+        store = "amman" if chosen == "intake" else chosen          # where failures are counted
+        if security.too_many_failures(store):
+            return render_template("login.html", error=translate(current_lang(), "too_many_tries"),
+                                   chosen=chosen), 429
+        if chosen == "intake":
+            if security.intake_code_ok(pin):
+                session.clear()
+                session.update(role="intake")
+                session.permanent = True
+                return redirect(url_for("intake_page"))
+        else:
+            with db.use_academy(chosen):
+                st = db.get_settings()
+                con = db.get_db()
+                try:
+                    is_admin = security.same(pin, st.get("admin_pin"))
+                    coach = None if is_admin else db.coach_by_code(con, pin)
+                    if coach:
+                        # every coach has a personal code, so each login is tracked by name
+                        db.record_coach_login(con, coach["id"], security.client_ip())
+                finally:
+                    con.close()
+            if is_admin:
+                session.clear()
+                session.update(role="admin", academy=chosen)
+                session.permanent = True
+                return redirect(nxt or url_for("dashboard"))
+            if coach:
+                session.clear()
+                session.update(role="coach", academy=chosen, coach_id=coach["id"], coach_code=coach["code"],
+                               coach_name=coach["name"])
+                session.permanent = True
+                return redirect(nxt if nxt.startswith("/checkin/") else url_for("attendance_page"))
+        security.record_failure(store)
         error = translate(current_lang(), "wrong_pin")
-    return render_template("login.html", error=error)
+    return render_template("login.html", error=error, chosen=chosen)
 
 
 @app.route("/logout")
@@ -224,7 +248,7 @@ def current_lang():
 
 @app.route("/lang/<code>")
 def set_lang(code):
-    resp = redirect(request.referrer or url_for("home"))
+    resp = redirect(_back(url_for("home")))
     if code in ("en", "ar"):
         resp.set_cookie("lang", code, max_age=60 * 60 * 24 * 365)
     return resp
@@ -1042,7 +1066,7 @@ def payment_edit(pay_id):
         con.commit()
     pid = pay["player_id"] if pay else None
     con.close()
-    return redirect(request.form.get("back") or (url_for("player_card", pid=pid) if pid else url_for("payments_page")))
+    return redirect(security.safe_local(request.form.get("back")) if request.form.get("back") else (url_for("player_card", pid=pid) if pid else url_for("payments_page")))
 
 
 @app.route("/payments/<int:pay_id>/delete", methods=["POST"])
@@ -1054,7 +1078,7 @@ def payment_delete(pay_id):
     con.execute("DELETE FROM payments WHERE id=?", (pay_id,))
     con.commit()
     con.close()
-    return redirect(request.form.get("back") or (url_for("player_card", pid=pid) if pid else url_for("payments_page")))
+    return redirect(security.safe_local(request.form.get("back")) if request.form.get("back") else (url_for("player_card", pid=pid) if pid else url_for("payments_page")))
 
 
 @app.route("/settings/reset-finance", methods=["POST"])
@@ -1545,13 +1569,13 @@ def groups_save():
                     "VALUES (?,?,?,?,?,?,?,?,?)", vals)
     con.commit()
     con.close()
-    return redirect(f.get("back") or url_for("groups_page"))
+    return redirect(security.safe_local(f.get("back"), url_for("groups_page")))
 
 
 @app.route("/groups/<int:gid>/delete", methods=["POST"])
 @require_role("admin")
 def groups_delete(gid):
-    back = request.form.get("back") or url_for("groups_page")
+    back = security.safe_local(request.form.get("back"), url_for("groups_page"))
     con = db.get_db()
     count = con.execute("SELECT COUNT(*) c FROM players WHERE group_id=?", (gid,)).fetchone()["c"]
     if count > 0:
@@ -1845,7 +1869,7 @@ def finance_page():
 @require_role("admin")
 def coaches_save():
     f = request.form
-    back = f.get("back") or url_for("coaches_page")
+    back = security.safe_local(f.get("back"), url_for("coaches_page"))
     con = db.get_db()
     cid = f.get("id")
     # personal login code: 4-8 digits, unique, never the admin PIN; blank = generate
@@ -2083,7 +2107,7 @@ def expenses_session_log():
     con = db.get_db()
     db.log_session_costs(con, on, qty, st)
     con.close()
-    return redirect(f.get("back") or url_for("finance_page", month=on[:7]))
+    return redirect(security.safe_local(f.get("back"), url_for("finance_page", month=on[:7])))
 
 
 @app.route("/coaches/<int:cid>/present", methods=["POST"])
@@ -2104,7 +2128,7 @@ def coach_present(cid):
     con.commit()
     con.close()
     if request.form.get("back", "").startswith("/coaches/"):   # coach page form (add / remove a day)
-        return redirect(request.form["back"])
+        return redirect(security.safe_local(request.form["back"]))
     return jsonify({"ok": True, "present": present})
 
 
@@ -2156,7 +2180,7 @@ def expenses_stop(eid):
                 (_iso(request.form.get("date")) or date.today().isoformat(), eid))
     con.commit()
     con.close()
-    return redirect(request.referrer or url_for("finance_page"))
+    return redirect(_back(url_for("finance_page")))
 
 
 @app.route("/expenses/<int:eid>/resume", methods=["POST"])
@@ -2166,7 +2190,7 @@ def expenses_resume(eid):
     con.execute("UPDATE expenses SET end_date=NULL WHERE id=?", (eid,))
     con.commit()
     con.close()
-    return redirect(request.referrer or url_for("finance_page"))
+    return redirect(_back(url_for("finance_page")))
 
 
 @app.route("/expenses/<int:eid>/delete", methods=["POST"])
@@ -2176,7 +2200,7 @@ def expenses_delete(eid):
     con.execute("DELETE FROM expenses WHERE id=?", (eid,))
     con.commit()
     con.close()
-    return redirect(request.referrer or url_for("finance_page"))
+    return redirect(_back(url_for("finance_page")))
 
 
 @app.route("/expenses/copy", methods=["POST"])
@@ -2450,9 +2474,87 @@ def _startup_error(e):
                 "<p>Fix the Vercel environment variables, then redeploy.</p>", 503)
 
 
+# ---------------- intake: the only cross-academy role (adds players / trials, nothing else) ----------------
+
+INTAKE_SOURCES = ("instagram", "friend", "school", "walk_in", "whatsapp", "other")
+
+
+@app.route("/intake")
+def intake_page():
+    if current_role() not in ("intake", "admin"):
+        return redirect(url_for("login", academy="intake"))
+    return render_template("intake.html", academies=db.ACADEMIES, sources=INTAKE_SOURCES)
+
+
+@app.route("/intake/groups")
+def intake_groups():
+    """Group names for the chosen academy only (id + name), nothing else."""
+    if current_role() != "intake" and current_role() != "admin":
+        return jsonify({"error": "auth"}), 401
+    slug = request.args.get("academy")
+    if slug not in db.ACADEMIES:
+        return jsonify({"error": "academy"}), 400
+    with db.use_academy(slug):
+        con = db.get_db()
+        try:
+            rows = con.execute("SELECT id, name_en, name_ar FROM groups ORDER BY id").fetchall()
+        finally:
+            con.close()
+    return jsonify({"groups": [{"id": r["id"], "name": r["name_en"] or r["name_ar"]} for r in rows]})
+
+
+def _clean(v, n):
+    return re.sub(r"[\x00-\x1f]", " ", (v or "").strip())[:n]
+
+
+@app.route("/intake/add", methods=["POST"])
+def intake_add():
+    if current_role() not in ("intake", "admin"):
+        return jsonify({"error": "auth"}), 401
+    f = request.form
+    slug = f.get("academy")
+    if slug not in db.ACADEMIES:
+        return jsonify({"error": "academy"}), 400
+    kind = "trial" if f.get("kind") == "trial" else "player"
+    name = " ".join(_clean(f.get("full_name"), 80).split())
+    phone = re.sub(r"[^\d+]", "", f.get("phone") or "")[:16]
+    if len(name) < 2 or len(phone) < 7:
+        return jsonify({"error": "invalid", "msg": translate(current_lang(), "x_intake_invalid")}), 400
+    gender = "F" if f.get("gender") == "F" else "M"
+    birth = _iso(f.get("birth_date")) or ""
+    source = f.get("source") if f.get("source") in INTAKE_SOURCES else ""
+    referred = _clean(f.get("referred_by"), 80)
+    with db.use_academy(slug):
+        con = db.get_db()
+        try:
+            recent = con.execute("SELECT COUNT(*) c FROM players WHERE added_by='intake' AND join_date=?",
+                                 (db.today_str(),)).fetchone()["c"]
+            if recent >= 300:                                   # runaway script guard
+                return jsonify({"error": "limit"}), 429
+            if db.find_duplicate_player(con, name):
+                return jsonify({"error": "duplicate", "msg": translate(current_lang(), "x_intake_dup")}), 409
+            gid = f.get("group_id")
+            gid = int(gid) if gid and gid.isdigit() and con.execute(
+                "SELECT 1 FROM groups WHERE id=?", (int(gid),)).fetchone() else None
+            pid = db.add_pending_player(con, name, gid, guardian_phone=phone, gender=gender,
+                                        birth_date=birth, added_by="intake")
+            ref_id = None
+            if referred:
+                # exact (case-insensitive) match on an existing player links the referral count
+                hit = db.find_duplicate_player(con, referred)
+                ref_id = hit["id"] if hit else None
+            con.execute("UPDATE players SET lead=?, source=?, referred_by_id=?, referred_by_name=? WHERE id=?",
+                        ("trial" if kind == "trial" else "", source, ref_id, referred, pid))
+            con.commit()
+        finally:
+            con.close()
+    return jsonify({"ok": True, "id": pid, "academy": slug, "kind": kind})
+
+
 # idempotent, also covers WSGI hosting where __main__ never runs
 try:
-    db.init_db()
+    db.init_db()                       # amman (the live academy) first, then the new one
+    db.init_db("wolves")
     # moving databases: MIGRATE_FROM_URL = the old database; its data is copied in once,
     # while the new one is still empty. A failed copy blocks the app instead of running empty.
     if os.environ.get("MIGRATE_FROM_URL"):

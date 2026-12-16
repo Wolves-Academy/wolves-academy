@@ -304,7 +304,7 @@
 {% from "_icons.html" import icon %}
 {% from "_logo.html" import logo %}
 
-{% if role %}
+{% if role and role != 'intake' %}
 {% set NAV = [] %}
 {% if role == 'admin' %}
   {% set NAV = [('/dashboard','dashboard',t('nav_dashboard'), request.path=='/dashboard'),
@@ -385,7 +385,7 @@
 {% block content %}{% endblock %}
 </div></main>
 
-{% if role %}
+{% if role and role != 'intake' %}
 <!-- phone: bottom bar -->
 <nav class="bottombar" style="--n: {{ NAV|length }}" aria-label="Main">
   <div class="in">
@@ -466,7 +466,7 @@
   // tallies fill box by box (the scorer's pen)
   document.querySelectorAll('.tally-anim').forEach(t => t.querySelectorAll('i').forEach((b,i)=>b.style.setProperty('--i', i)));
 </script>
-{% if role %}
+{% if role and role != 'intake' %}
 <script>
 const Bot = {
   ready:false, suggestions:[],

@@ -365,7 +365,7 @@ def _load_extra():
     import importlib
     import os
     here = os.path.dirname(os.path.abspath(__file__))
-    for path in sorted(glob.glob(os.path.join(here, "i18n_v14*.py"))):
+    for path in sorted(glob.glob(os.path.join(here, "i18n_v14*.py")) + glob.glob(os.path.join(here, "i18n_x_*.py"))):
         mod = importlib.import_module(os.path.splitext(os.path.basename(path))[0])
         T["en"].update(getattr(mod, "EN", {}))
         T["ar"].update(getattr(mod, "AR", {}))

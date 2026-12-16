@@ -6,12 +6,62 @@ import re
 import shutil
 import sqlite3
 import time
+import contextlib
+import contextvars
 from datetime import date, datetime, timedelta
 from functools import lru_cache
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.path.join(BASE_DIR, "academy.db")
 BACKUP_DIR = os.path.join(BASE_DIR, "backups")
+
+# ---------- two separate academies in one app ----------
+# amman = the live academy (Postgres schema "public", file academy.db): never moved or renamed.
+# wolves = the Ma'arif private-sessions academy (Postgres schema "wolves", file wolves.db).
+# Everything below the connection layer is single-academy code: the current academy is a
+# per-request ContextVar that get_db() and the SQL translator read.
+ACADEMIES = {
+    "amman": {"schema": "public", "file": None, "receipt": "AM", "name_en": "Amman Academy",
+              "name_ar": "أكاديمية عمّان", "model": "group"},
+    "wolves": {"schema": "wolves", "file": "wolves.db", "receipt": "WF", "name_en": "Wolves Academy",
+               "name_ar": "أكاديمية وولفز", "model": "private"},
+}
+_ACAD = contextvars.ContextVar("academy", default="amman")
+
+
+def current_academy():
+    return _ACAD.get()
+
+
+def set_academy(slug):
+    if slug not in ACADEMIES:
+        raise ValueError("unknown academy")
+    _ACAD.set(slug)
+
+
+@contextlib.contextmanager
+def use_academy(slug):
+    """Run a block against another academy (intake role, tests)."""
+    if slug not in ACADEMIES:
+        raise ValueError("unknown academy")
+    tok = _ACAD.set(slug)
+    try:
+        yield
+    finally:
+        _ACAD.reset(tok)
+
+
+def academy_info(slug=None):
+    return ACADEMIES[slug or _ACAD.get()]
+
+
+def _schema():
+    return ACADEMIES[_ACAD.get()]["schema"]
+
+
+def sqlite_path(slug=None):
+    f = ACADEMIES[slug or _ACAD.get()]["file"]
+    return DB_PATH if not f else os.path.join(os.path.dirname(DB_PATH), f)
 
 DEFAULT_SETTINGS = {
     "monthly_price": 85,
@@ -179,6 +229,11 @@ CREATE TABLE IF NOT EXISTS events (
     amount REAL,                           -- sponsorship / fee in JD (optional)
     notes TEXT DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS login_attempts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    key TEXT NOT NULL,
+    at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS player_freezes (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     player_id INTEGER NOT NULL REFERENCES players(id),
@@ -219,9 +274,24 @@ class Row(dict):
 _SUM_EQ = re.compile(r"SUM\(\s*([\w.]+)\s*=\s*'([^']*)'\s*\)", re.I)
 
 
-@lru_cache(maxsize=2048)
-def _pg_sql(sql):
+_TABLES = ("coach_attendance", "checkin_tokens", "coach_logins", "salary_payouts", "player_freezes",
+           "subscriptions", "attendance", "payments", "settings", "expenses", "players", "coaches",
+           "groups", "events", "login_attempts", "packages", "trials", "makeups", "coach_days",
+           "wa_sends", "wa_send_items", "cliq_bills")
+_TABLE_RE = re.compile(r"(?<![\w.])(" + "|".join(_TABLES) + r")(?!\w)")
+
+
+def _qualify(sql, schema):
+    """Prefix every table name with its schema, leaving 'string literals' untouched."""
+    parts = re.split(r"('(?:[^']|'')*')", sql)
+    return "".join(p if i % 2 else _TABLE_RE.sub(schema + r".\1", p) for i, p in enumerate(parts))
+
+
+@lru_cache(maxsize=4096)
+def _pg_sql(sql, schema="public"):
     """Translate this app's SQLite dialect to Postgres. Returns (sql, is_insert)."""
+    if schema != "public":
+        sql = _qualify(sql, schema)
     s = _SUM_EQ.sub(r"SUM(CASE WHEN \1='\2' THEN 1 ELSE 0 END)", sql)
     s = re.sub(r"\bINTEGER PRIMARY KEY AUTOINCREMENT\b", "SERIAL PRIMARY KEY", s)
     s = re.sub(r"\bREAL\b", "DOUBLE PRECISION", s)
@@ -262,7 +332,7 @@ class _PgConn:
         self.raw = raw
 
     def execute(self, sql, params=()):
-        q, is_insert = _pg_sql(sql)
+        q, is_insert = _pg_sql(sql, _schema())
         cur = self.raw.cursor(row_factory=_pg_row_factory)
         cur.execute(q, tuple(params) if params else None)
         return _PgCursor(cur, is_insert)
@@ -309,7 +379,7 @@ def is_postgres():
 def get_db():
     if is_postgres():
         return _PgConn(_pg_pool().getconn())
-    con = sqlite3.connect(DB_PATH)
+    con = sqlite3.connect(sqlite_path())
     con.row_factory = sqlite3.Row
     con.execute("PRAGMA foreign_keys = ON")
     return con
@@ -363,15 +433,28 @@ def copy_from(src_url):
 def _columns(con, table):
     if is_postgres():
         return {r["column_name"] for r in con.execute(
-            "SELECT column_name FROM information_schema.columns WHERE table_name=?", (table,)).fetchall()}
+            "SELECT column_name FROM information_schema.columns WHERE table_name=? AND table_schema=?",
+            (table, _schema())).fetchall()}
     return {r["name"] for r in con.execute(f"PRAGMA table_info({table})").fetchall()}
 
 
-SCHEMA_V = 2   # bump when SCHEMA/_migrate change; a cold start skips setup when the DB is current
+SCHEMA_V = 3   # bump when SCHEMA/_migrate change; a cold start skips setup when the DB is current
 
 
-def init_db():
+ACADEMY_DEFAULTS = {
+    # wolves: private sessions, its own prices/packages; admin PIN comes from WOLVES_ADMIN_PIN when set
+    "wolves": {"monthly_price": 120, "sessions_per_month": 8, "expiry_days": 45,
+               "bundles": [], "template_renewal": "مرحبا، باقة [الاسم] بأكاديمية وولفز قرّب تخلص (ضل [X] جلسات). للتجديد: [السعر] دينار. يعطيكم العافية."},
+}
+
+
+def init_db(academy=None):
+    if academy:
+        with use_academy(academy):
+            return init_db()
     con = get_db()
+    if is_postgres() and _schema() != "public":
+        con.execute("CREATE SCHEMA IF NOT EXISTS " + _schema())
     try:
         row = con.execute("SELECT data FROM settings WHERE id=1").fetchone()
         if row and json.loads(row["data"]).get("schema_v") == SCHEMA_V:
@@ -384,13 +467,20 @@ def init_db():
             pass
     con.executescript(SCHEMA)
     _migrate(con)
-    if con.execute("SELECT COUNT(*) c FROM groups").fetchone()["c"] == 0:
+    if con.execute("SELECT COUNT(*) c FROM groups").fetchone()["c"] == 0 and _ACAD.get() == "amman":
         con.executemany(
             "INSERT INTO groups (name_ar,name_en,min_age,max_age,gender,schedule_days,time_slot) VALUES (?,?,?,?,?,?,?)",
             SEED_GROUPS,
         )
     if con.execute("SELECT COUNT(*) c FROM settings").fetchone()["c"] == 0:
-        con.execute("INSERT INTO settings (id, data) VALUES (1, ?)", (json.dumps(DEFAULT_SETTINGS),))
+        first = dict(DEFAULT_SETTINGS)
+        first.update(ACADEMY_DEFAULTS.get(_ACAD.get(), {}))
+        pin = os.environ.get(_ACAD.get().upper() + "_ADMIN_PIN")
+        if pin:
+            first["admin_pin"] = pin
+        if _ACAD.get() != "amman":
+            first["wolves_pricing"] = True        # the one-time Amman price reset must not run here
+        con.execute("INSERT INTO settings (id, data) VALUES (1, ?)", (json.dumps(first, ensure_ascii=False),))
     # salary Due/Paid tracking starts the month this version first ran: earlier
     # months were settled outside the app and must not show up as owed
     row = con.execute("SELECT data FROM settings WHERE id=1").fetchone()
@@ -451,6 +541,10 @@ def _migrate(con):
                         (json.dumps(parse_days_text(text, g["time_slot"])), g["id"]))
     if "slots" not in cols:
         con.execute("ALTER TABLE players ADD COLUMN slots TEXT DEFAULT ''")
+    for col, ddl in (("lead", "TEXT DEFAULT ''"), ("source", "TEXT DEFAULT ''"), ("referred_by_id", "INTEGER"),
+                     ("referred_by_name", "TEXT DEFAULT ''")):
+        if col not in cols:                     # intake / trial / referral tracking (additive)
+            con.execute(f"ALTER TABLE players ADD COLUMN {col} {ddl}")
     if "method" not in _columns(con, "coach_attendance"):
         con.execute("ALTER TABLE coach_attendance ADD COLUMN method TEXT DEFAULT ''")
     scols = _columns(con, "subscriptions")
@@ -470,7 +564,7 @@ def _migrate(con):
     if is_postgres():
         # Supabase also serves every public table over its web API; with row level security on
         # and no policies that API sees nothing, while this app (the table owner) is unaffected
-        for t in COPY_TABLES:
+        for t in re.findall(r"CREATE TABLE IF NOT EXISTS (\w+)", SCHEMA):
             con.execute(f"ALTER TABLE {t} ENABLE ROW LEVEL SECURITY")
     # players frozen before freeze periods existed get an open freeze row
     for p in con.execute("SELECT id, frozen_at FROM players WHERE status='frozen' AND frozen_at IS NOT NULL").fetchall():
@@ -492,13 +586,14 @@ _SETTINGS = {"at": 0.0, "data": None, "key": None}
 def get_settings():
     # settings are read by nearly every helper; on a remote database a 5-second copy saves
     # dozens of round trips per page (ponytail: per-process cache, 5s staleness across workers)
-    key = (_pg_url(), DB_PATH)
+    key = (_pg_url(), sqlite_path(), _ACAD.get())
     if _SETTINGS["data"] is not None and _SETTINGS["key"] == key and time.time() - _SETTINGS["at"] < 5:
         return json.loads(_SETTINGS["data"])
     con = get_db()
     row = con.execute("SELECT data FROM settings WHERE id=1").fetchone()
     con.close()
     data = dict(DEFAULT_SETTINGS)
+    data.update(ACADEMY_DEFAULTS.get(_ACAD.get(), {}))
     if row:
         data.update(json.loads(row["data"]))
     _SETTINGS.update(at=time.time(), data=json.dumps(data), key=key)
@@ -974,7 +1069,7 @@ def refresh_unpaid(con, player_id, settings=None):
 
 def next_receipt_no(con):
     year = date.today().year
-    prefix = f"DA-{year}-"
+    prefix = f"{ACADEMIES[_ACAD.get()]['receipt']}-{year}-"
     row = con.execute(
         "SELECT receipt_no FROM payments WHERE receipt_no LIKE ? ORDER BY id DESC LIMIT 1", (prefix + "%",)
     ).fetchone()
@@ -1195,7 +1290,16 @@ def freeze_player(con, player_id, on=None, until=None):
     refresh_unpaid(con, player_id)
 
 
-_FREEZE_SYNC = {"day": None}
+class _PerAcademy(dict):
+    """{"day": ...} that holds one value per academy, so one academy's sync never skips another's."""
+    def __getitem__(self, k):
+        return dict.get(self, (_ACAD.get(), k))
+
+    def __setitem__(self, k, v):
+        dict.__setitem__(self, (_ACAD.get(), k), v)
+
+
+_FREEZE_SYNC = _PerAcademy()
 
 
 def sync_freeze_status(con, force=False):
@@ -1329,18 +1433,18 @@ def coach_month_cost(con, coach, month=None):
     return coach["salary_amount"] or 0
 
 
-_HAS_RECURRING = []
+_HAS_RECURRING = set()
 
 
 def _has_recurring(con):
-    if _HAS_RECURRING:                     # the schema doesn't change while the app runs
+    if _ACAD.get() in _HAS_RECURRING:      # the schema doesn't change while the app runs
         return True
     try:
         ok = "recurring" in _columns(con, "expenses")
     except Exception:
         return False
     if ok:
-        _HAS_RECURRING.append(True)
+        _HAS_RECURRING.add(_ACAD.get())
     return ok
 
 
@@ -1895,13 +1999,14 @@ def month_report(con, month=None, settings=None):
 def backup_db(force=False):
     """Copy academy.db to backups/academy-YYYY-MM-DD.db; keep last 30.
     On Supabase the database is backed up by Supabase itself."""
-    if is_postgres() or not os.path.exists(DB_PATH):
+    if is_postgres() or not os.path.exists(sqlite_path()):
         return None
     os.makedirs(BACKUP_DIR, exist_ok=True)
-    target = os.path.join(BACKUP_DIR, f"academy-{today_str()}.db")
+    stem = "academy" if _ACAD.get() == "amman" else _ACAD.get()
+    target = os.path.join(BACKUP_DIR, f"{stem}-{today_str()}.db")
     if force or not os.path.exists(target):
-        shutil.copy2(DB_PATH, target)
-    files = sorted(f for f in os.listdir(BACKUP_DIR) if f.startswith("academy-") and f.endswith(".db"))
+        shutil.copy2(sqlite_path(), target)
+    files = sorted(f for f in os.listdir(BACKUP_DIR) if f.startswith(stem + "-") and f.endswith(".db"))
     for old in files[:-30]:
         os.remove(os.path.join(BACKUP_DIR, old))
     return target

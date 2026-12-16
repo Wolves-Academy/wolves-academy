@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block title %}{{ t('x_intake_title') }}{% endblock %}
+{% block content %}
+<div class="max-w-[460px] mx-auto py-6 fade-in">
+  <h1 class="text-xl font-bold mb-1">{{ t('x_intake_title') }}</h1>
+  <p class="text-faint text-sm mb-5">{{ t('x_intake_note') }}</p>
+  <form id="f" class="sheet" autocomplete="off">
+    <div class="sheet-bd !p-5 grid gap-4">
+      <div class="grid grid-cols-2 gap-2">
+        {% for slug, a in academies.items() %}
+        <label class="acad-opt"><input type="radio" name="academy" value="{{ slug }}" {{ 'checked' if loop.first }}>
+          <span><b>{{ a['name_ar'] if lang == 'ar' else a['name_en'] }}</b></span></label>
+        {% endfor %}
+      </div>
+      <div class="grid grid-cols-2 gap-2">
+        <label class="acad-opt"><input type="radio" name="kind" value="player" checked><span><b>{{ t('x_kind_player') }}</b></span></label>
+        <label class="acad-opt"><input type="radio" name="kind" value="trial"><span><b>{{ t('x_kind_trial') }}</b></span></label>
+      </div>
+      <label class="field"><span class="label">{{ t('x_full_name') }}</span><input class="inp" name="full_name" required maxlength="80"></label>
+      <label class="field"><span class="label">{{ t('x_phone') }}</span><input class="inp num" name="phone" inputmode="tel" required maxlength="16"></label>
+      <div class="grid grid-cols-2 gap-3">
+        <label class="field"><span class="label">{{ t('x_birth') }}</span><input class="inp" type="date" name="birth_date"></label>
+        <label class="field"><span class="label">{{ t('x_gender') }}</span>
+          <select class="inp" name="gender"><option value="M">{{ t('x_male') }}</option><option value="F">{{ t('x_female') }}</option></select></label>
+      </div>
+      <label class="field"><span class="label">{{ t('x_group') }}</span><select class="inp" name="group_id" id="grp"><option value=""></option></select></label>
+      <label class="field"><span class="label">{{ t('x_source') }}</span>
+        <select class="inp" name="source"><option value=""></option>{% for s in sources %}<option value="{{ s }}">{{ t('x_src_' ~ s) }}</option>{% endfor %}</select></label>
+      <label class="field"><span class="label">{{ t('x_referred') }}</span><input class="inp" name="referred_by" maxlength="80"></label>
+      <div id="msg" class="text-sm font-semibold" role="status"></div>
+      <button class="btn btn-ink btn-block !h-12">{{ t('x_save') }}</button>
+    </div>
+  </form>
+  <a class="tb-txt inline-block mt-4" href="/logout">{{ t('x_signout') }}</a>
+</div>
+<style>
+  .acad-opt{display:block;cursor:pointer}.acad-opt input{position:absolute;opacity:0}
+  .acad-opt span{display:flex;justify-content:center;padding:11px 12px;border:1px solid rgb(var(--rule-strong));border-radius:10px;transition:border-color .2s,background .2s}
+  .acad-opt input:checked+span{border-color:rgb(var(--acc));background:rgb(var(--acc)/.08)}
+  .acad-opt input:focus-visible+span{outline:2px solid rgb(var(--acc));outline-offset:2px}
+</style>
+{% endblock %}
+{% block scripts %}<script>
+const f=document.getElementById('f'),msg=document.getElementById('msg'),grp=document.getElementById('grp');
+async function loadGroups(){const a=f.academy.value;const r=await fetch('/intake/groups?academy='+a);const j=await r.json();
+  grp.innerHTML='<option value=""></option>'+(j.groups||[]).map(g=>`<option value="${g.id}">${g.name.replace(/[<&]/g,'')}</option>`).join('');}
+f.querySelectorAll('[name=academy]').forEach(e=>e.addEventListener('change',loadGroups));loadGroups();
+f.addEventListener('submit',async e=>{e.preventDefault();msg.textContent='';
+  const r=await fetch('/intake/add',{method:'POST',body:new FormData(f)});const j=await r.json().catch(()=>({}));
+  if(r.ok){msg.className='text-sm font-semibold text-ok';msg.textContent={{ t('x_saved')|tojson }};f.full_name.value='';f.phone.value='';f.referred_by.value='';f.full_name.focus();}
+  else{msg.className='text-sm font-semibold text-bad';msg.textContent=j.msg||'Error';}});
+</script>{% endblock %}
