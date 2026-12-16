@@ -2551,6 +2551,16 @@ def intake_add():
     return jsonify({"ok": True, "id": pid, "academy": slug, "kind": kind})
 
 
+# feature modules (each owns its routes, tables, strings and tests): see docs/PLAN_TWO_ACADEMIES.md
+FEATURES = ["feat_packages", "feat_renewals", "feat_cliq", "feat_wolves_ops", "feat_coach_portal",
+            "feat_whatsapp"]
+for _name in FEATURES:
+    try:
+        __import__(_name).register(app)
+    except ModuleNotFoundError as _e:
+        if _e.name != _name:
+            raise
+
 # idempotent, also covers WSGI hosting where __main__ never runs
 try:
     db.init_db()                       # amman (the live academy) first, then the new one

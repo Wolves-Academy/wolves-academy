@@ -4,6 +4,7 @@ import json
 import os
 import re
 import shutil
+import sys
 import sqlite3
 import time
 import contextlib
@@ -280,6 +281,32 @@ _TABLES = ("coach_attendance", "checkin_tokens", "coach_logins", "salary_payouts
            "wa_sends", "wa_send_items", "cliq_bills")
 _TABLE_RE = re.compile(r"(?<![\w.])(" + "|".join(_TABLES) + r")(?!\w)")
 
+# Feature modules add their own tables/migrations through this registry (see feat_*.py):
+#   db.register_feature(schema_sql, migrate_fn)  -> extra CREATE TABLE text + an additive migration
+EXTRA_SCHEMA = []
+EXTRA_MIGRATIONS = []
+
+
+def register_feature(schema_sql="", migrate=None):
+    if schema_sql:
+        EXTRA_SCHEMA.append(schema_sql)
+        for t in re.findall(r"CREATE TABLE IF NOT EXISTS (\w+)", schema_sql):
+            if t not in _TABLES:
+                _TABLE_NAMES.add(t)
+        _rebuild_table_re()
+    if migrate:
+        EXTRA_MIGRATIONS.append(migrate)
+
+
+_TABLE_NAMES = set(_TABLES)
+
+
+def _rebuild_table_re():
+    global _TABLE_RE
+    names = sorted(_TABLE_NAMES, key=len, reverse=True)
+    _TABLE_RE = re.compile(r"(?<![\w.])(" + "|".join(names) + r")(?!\w)")
+    _pg_sql.cache_clear()
+
 
 def _qualify(sql, schema):
     """Prefix every table name with its schema, leaving 'string literals' untouched."""
@@ -448,6 +475,13 @@ ACADEMY_DEFAULTS = {
 }
 
 
+def _schema_version():
+    import hashlib
+    h = hashlib.sha1((SCHEMA + "".join(EXTRA_SCHEMA) + "".join(getattr(f, "__qualname__", "") for f in EXTRA_MIGRATIONS)
+                      + getattr(sys.modules[__name__], "MIGRATE_REV", "")).encode()).hexdigest()[:8]
+    return f"{SCHEMA_V}.{h}"
+
+
 def init_db(academy=None):
     if academy:
         with use_academy(academy):
@@ -457,7 +491,7 @@ def init_db(academy=None):
         con.execute("CREATE SCHEMA IF NOT EXISTS " + _schema())
     try:
         row = con.execute("SELECT data FROM settings WHERE id=1").fetchone()
-        if row and json.loads(row["data"]).get("schema_v") == SCHEMA_V:
+        if row and json.loads(row["data"]).get("schema_v") == _schema_version():
             con.close()   # ~30 round trips saved on every serverless cold start
             return
     except Exception:
@@ -467,6 +501,10 @@ def init_db(academy=None):
             pass
     con.executescript(SCHEMA)
     _migrate(con)
+    for extra in EXTRA_SCHEMA:
+        con.executescript(extra)
+    for fn in EXTRA_MIGRATIONS:
+        fn(con)
     if con.execute("SELECT COUNT(*) c FROM groups").fetchone()["c"] == 0 and _ACAD.get() == "amman":
         con.executemany(
             "INSERT INTO groups (name_ar,name_en,min_age,max_age,gender,schedule_days,time_slot) VALUES (?,?,?,?,?,?,?)",
@@ -508,8 +546,8 @@ def init_db(academy=None):
                     "AND NOT EXISTS (SELECT 1 FROM subscriptions s WHERE s.player_id=players.id)")
         data["trial_fix"] = True
         changed = True
-    if data.get("schema_v") != SCHEMA_V:
-        data["schema_v"] = SCHEMA_V
+    if data.get("schema_v") != _schema_version():
+        data["schema_v"] = _schema_version()
         changed = True
     if changed:
         con.execute("UPDATE settings SET data=? WHERE id=1", (json.dumps(data, ensure_ascii=False),))
@@ -564,7 +602,7 @@ def _migrate(con):
     if is_postgres():
         # Supabase also serves every public table over its web API; with row level security on
         # and no policies that API sees nothing, while this app (the table owner) is unaffected
-        for t in re.findall(r"CREATE TABLE IF NOT EXISTS (\w+)", SCHEMA):
+        for t in re.findall(r"CREATE TABLE IF NOT EXISTS (\w+)", SCHEMA + "".join(EXTRA_SCHEMA)):
             con.execute(f"ALTER TABLE {t} ENABLE ROW LEVEL SECURITY")
     # players frozen before freeze periods existed get an open freeze row
     for p in con.execute("SELECT id, frozen_at FROM players WHERE status='frozen' AND frozen_at IS NOT NULL").fetchall():
