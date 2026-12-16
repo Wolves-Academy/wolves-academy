@@ -13,7 +13,7 @@ from datetime import date, datetime, timedelta
 from functools import lru_cache
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-DB_PATH = os.path.join(BASE_DIR, "academy.db")
+DB_PATH = os.environ.get("WSA_DB_PATH") or os.path.join(BASE_DIR, "academy.db")
 BACKUP_DIR = os.path.join(BASE_DIR, "backups")
 
 # ---------- two separate academies in one app ----------
