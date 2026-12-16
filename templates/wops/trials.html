@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% from "_ui.html" import dmon %}
+{% block title %}{{ t('wo_trials') }}{% endblock %}
+{% block content %}
+<div class="stack">
+  <div class="min-w-0">
+    <h1 class="h-page">{{ t('wo_trials') }}</h1>
+    <div class="sub mt-1">{{ t('wo_trials_sub') }} · <a href="/reports/referrals" class="underline">{{ t('wo_referrals_report') }}</a></div>
+  </div>
+  <section class="sheet">
+    <div class="rows">
+      {% for r in rows %}
+      <div class="row stack-sm" style="flex-wrap:wrap">
+        <a href="/players/{{ r.id }}" class="flex-1 min-w-0">
+          <div class="font-bold truncate">{{ r.full_name }}
+            <span class="tag {{ 'tag-warn' if r.status == 'pending' else 'tag-acc' }}">{{ t('wo_tr_' ~ r.status) }}</span></div>
+          <div class="sub mt-0.5">{{ dmon(r.join_date, lang) }} · {{ t('x_src_' ~ r.source) if r.source else '-' }}
+            {% if r.referred_by_name %} · {{ t('wo_referred_by') }}: {{ r.referred_by_name }}{% endif %}
+            {% set ph = r.guardian_phone or r.phone %}{% if ph %} · <a href="tel:{{ ph }}" class="num">{{ ph }}</a>{% endif %}</div>
+        </a>
+        <details class="end">
+          <summary class="btn btn-ink btn-sm">{{ t('wo_convert') }}</summary>
+          <form class="grid gap-2 mt-2" onsubmit="return woConvert(this, {{ r.id }})">
+            <input name="sessions" type="number" min="1" value="{{ settings.sessions_per_month }}" class="inp inp-sm num" aria-label="{{ t('wo_sessions') }}" required>
+            <input name="price" type="number" min="0" step="0.001" value="{{ settings.monthly_price }}" class="inp inp-sm num" aria-label="{{ t('wo_price') }}" required>
+            <input name="start_date" type="date" value="{{ today }}" class="inp inp-sm num" required>
+            <select name="method" class="inp inp-sm">{% for m in methods %}<option value="{{ m }}">{{ m }}</option>{% endfor %}</select>
+            <button class="btn btn-ink btn-sm">{{ t('wo_convert') }}</button>
+          </form>
+        </details>
+        <button class="btn btn-line btn-sm" onclick="woDecline({{ r.id }})">{{ t('wo_not_joining') }}</button>
+      </div>
+      {% else %}<div class="empty">{{ t('wo_no_trials') }}</div>{% endfor %}
+    </div>
+  </section>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+async function woConvert(f, id){
+  const r = await fetch('/trials/'+id+'/convert', {method:'POST', body:new FormData(f)});
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) { alert(d.msg || 'error'); return false; }
+  location.reload(); return false;
+}
+async function woDecline(id){ if(!confirm({{ t('wo_not_joining_q')|tojson }})) return;
+  const r = await fetch('/trials/'+id+'/decline',{method:'POST'}); if(r.ok) location.reload(); }
+</script>
+{% endblock %}

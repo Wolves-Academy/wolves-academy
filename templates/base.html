@@ -328,6 +328,7 @@
     <a href="{{ href }}" class="navlink {% if on %}active{% endif %}">{{ icon(ic,'w-[18px] h-[18px]') }}{{ label }}</a>
     {% endfor %}
     {% if role == 'admin' %}
+    {% if academy.model == 'private' %}<a href="/trials" class="navlink {% if request.path.startswith('/trials') %}active{% endif %}">{{ icon('users','w-[18px] h-[18px]') }}{{ t('wo_trials') }}</a>{% endif %}
     <a href="/coaches" class="navlink {% if request.path.startswith('/coaches') %}active{% endif %}">{{ icon('whistle','w-[18px] h-[18px]') }}{{ t('w_nav_coaches') }}</a>
     <a href="/reports/weekly" class="navlink {% if request.path.startswith('/reports') %}active{% endif %}">{{ icon('file','w-[18px] h-[18px]') }}{{ t('w_nav_reports') }}</a>
     <a href="/groups" class="navlink {% if request.path.startswith('/groups') %}active{% endif %}">{{ icon('grid','w-[18px] h-[18px]') }}{{ t('nav_groups') }}</a>
@@ -366,6 +367,8 @@
         <a class="row" href="/reports/month">{{ icon('file','w-4 h-4') }}{{ t('w_month_report') }}</a>
         <a class="row" href="/coaches/checkin">{{ icon('qr','w-4 h-4') }}{{ t('w_ci_title') }}</a>
         <a class="row" href="/reports/weekly">{{ icon('file','w-4 h-4') }}{{ t('w_report_weekly') }}</a>
+        {% if academy.model == 'private' %}<a class="row" href="/trials">{{ icon('users','w-4 h-4') }}{{ t('wo_trials') }}</a>
+        <a class="row" href="/reports/referrals">{{ icon('file','w-4 h-4') }}{{ t('wo_referrals_report') }}</a>{% endif %}
         <a class="row" href="/reports/trials">{{ icon('file','w-4 h-4') }}{{ t('w_report_trials') }}</a>
         <a class="row" href="/groups">{{ icon('grid','w-4 h-4') }}{{ t('nav_groups') }}</a>
         <a class="row" href="/events">{{ icon('calendar','w-4 h-4') }}{{ t('nav_events') }}</a>

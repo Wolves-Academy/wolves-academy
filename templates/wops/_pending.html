@@ -1,0 +1,35 @@
+{% set pend = wops.pending() if wops else [] %}
+{% if pend %}
+<section class="sheet" id="woPending">
+  <div class="sheet-hd"><h2 class="h-sec">{{ t('wo_absences') }}</h2><span class="meta num">{{ pend|length }}</span></div>
+  <div class="sub px-4 pb-2">{{ t('wo_absences_hint') }}</div>
+  <div class="rows">
+    {% set slots = wops.slots() %}
+    {% for a in pend %}
+    <div class="row stack-sm" style="flex-wrap:wrap">
+      <a href="/players/{{ a.pid }}" class="flex-1 min-w-0">
+        <div class="font-bold truncate">{{ a.name }}</div>
+        <div class="sub">{{ t('wo_missed_on') }} <span class="num">{{ a.d }}</span></div>
+      </a>
+      <form class="end" style="flex-wrap:wrap" onsubmit="return woBook(this)">
+        <input type="hidden" name="player_id" value="{{ a.pid }}"><input type="hidden" name="missed" value="{{ a.d }}">
+        <select name="slot" class="inp inp-sm" aria-label="{{ t('wo_slot') }}">{% for v, l in slots %}<option value="{{ v }}">{{ l }}</option>{% endfor %}</select>
+        <input type="date" name="date" min="{{ today if today is defined else '' }}" class="inp inp-sm num" required aria-label="{{ t('wo_date') }}">
+        <button class="btn btn-ink btn-sm">{{ t('wo_book') }}</button>
+        <button type="button" class="btn btn-line btn-sm" onclick="woKeep(this.form)">{{ t('wo_keep') }}</button>
+      </form>
+    </div>
+    {% endfor %}
+  </div>
+</section>
+<script>
+async function woPost(url, form){
+  const r = await fetch(url, {method:'POST', body:new FormData(form)});
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) { alert(d.msg || d.error || 'error'); return false; }
+  location.reload(); return false;
+}
+function woBook(f){ woPost('/api/makeups/book', f); return false; }
+function woKeep(f){ woPost('/api/makeups/keep', f); }
+</script>
+{% endif %}
