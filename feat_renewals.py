@@ -88,7 +88,7 @@ def _compute(con, host, lang, today, settings):
         prog = db.sub_progress(con, latest, st)
         if latest["start_date"] > today.isoformat() or not prog["active"]:
             # one waits to start, or a newer drop-in already ended: show the package running now
-            for older in mine[1:4]:
+            for older in mine[1:]:
                 if older["start_date"] <= today.isoformat():
                     running = db.sub_progress(con, older, st)
                     if running["active"]:

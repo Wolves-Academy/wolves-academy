@@ -95,6 +95,45 @@ def gate_active():
     return "GATE_ACTIVE_RULE_OK"
 
 
+def gate_same():
+    """Players filter and its count, dashboard and reports show one and the same active set, both academies."""
+    import re
+    import feat_renewals
+    from i18n import translate
+    for academy in ("amman", "wolves"):
+        _seed(academy)
+        with db.use_academy(academy):
+            con = db.get_db()
+            new_player(con, "Frozen Bare", status="frozen", gid=None)
+            new_player(con, "Left Paid", status="left", gid=None)
+            pid = con.execute("SELECT id FROM players WHERE full_name='Left Paid'").fetchone()["id"]
+            db.create_subscription(con, pid, iso(0), price=40, sessions_total=12, amount=40)
+            con.execute("UPDATE players SET status='left' WHERE id=?", (pid,))
+            drop = new_player(con, "Ended Yesterday", gid=None)
+            db.create_subscription(con, drop, iso(-1), price=5, sessions_total=1, amount=5)
+            con.commit()
+            con.close()
+        c = login(academy)
+        c.set_cookie("lang", "en")
+        page = get(c, "/players?status=active").get_data(as_text=True)
+        for name in ("Act Kid", "Frozen Old", "Frozen Bare"):
+            check(name in page, f"{academy}: {name} is active")
+        for name in ("Never Kid", "Old Kid", "Left Paid", "Ended Yesterday"):
+            check(name not in page, f"{academy}: {name} is not active")
+        check(translate("en", "no_active_sub") not in page, f"{academy}: no 'no subscription' row under Active")
+        option = int(re.search(r'value="active"[^>]*>[^<(]*\((\d+)\)', page).group(1))
+        dash = int(re.search(r'href="/players\?status=active"[^>]*><div[^>]*>(\d+)<',
+                             get(c, "/dashboard").get_data(as_text=True)).group(1))
+        with db.use_academy(academy):
+            con = db.get_db()
+            with appmod.app.test_request_context():
+                s = feat_renewals.standing(con, appmod)
+            con.close()
+        check((option, dash, len(s["live"])) == (3, 3, 3), f"{academy}: filter {option}, dashboard {dash}, shared {len(s['live'])}")
+        check((len(s["subscribed"]), len(s["frozen"])) == (1, 2), f"{academy}: reports split {s}")
+    return "GATE_ACTIVE_SAME_OK"
+
+
 def gate_preview():
     """A blocked preview must never touch the database, not even on the 10 s self-heal retry."""
     code = (
@@ -113,4 +152,4 @@ def gate_preview():
 
 
 if __name__ == "__main__":
-    main({"money": gate_money, "active": gate_active, "preview": gate_preview})
+    main({"money": gate_money, "active": gate_active, "same": gate_same, "preview": gate_preview})
