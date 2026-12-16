@@ -135,9 +135,9 @@ input[type=checkbox], input[type=radio] { accent-color:rgb(var(--acc)); }
 /* ---------- motion: arrive, stagger, count ---------- */
 @keyframes a-rise { from { opacity:0; transform:translateY(10px); } to { opacity:1; transform:none; } }
 @keyframes a-fade { from { opacity:0; } to { opacity:1; } }
-main.page { animation:a-rise .42s var(--ease-out) both; }
-.fade-in { animation:a-rise .42s var(--ease-out) both; }
-.rows > *:nth-child(-n+10), .stack > *:nth-child(-n+8) { animation:a-rise .44s var(--ease-out) both; }
+main.page { animation:a-rise .42s var(--ease-out) backwards; }
+.fade-in { animation:a-rise .42s var(--ease-out) backwards; }
+.rows > *:nth-child(-n+10):not(.ovl), .stack > *:nth-child(-n+8):not(.ovl) { animation:a-rise .44s var(--ease-out) backwards; }
 .rows > *:nth-child(2), .stack > *:nth-child(2) { animation-delay:30ms; } .rows > *:nth-child(3), .stack > *:nth-child(3) { animation-delay:60ms; }
 .rows > *:nth-child(4), .stack > *:nth-child(4) { animation-delay:90ms; } .rows > *:nth-child(5), .stack > *:nth-child(5) { animation-delay:120ms; }
 .rows > *:nth-child(6), .stack > *:nth-child(6) { animation-delay:150ms; } .rows > *:nth-child(7), .stack > *:nth-child(7) { animation-delay:170ms; }
@@ -161,7 +161,7 @@ main.page { animation:a-rise .42s var(--ease-out) both; }
 
 /* ---------- accessibility ---------- */
 @media (prefers-reduced-motion: reduce) {
-  main.page, .fade-in, .rows > *, .stack > * { animation:a-fade .2s ease both !important; animation-delay:0s !important; }
+  main.page, .fade-in, .rows > *:not(.ovl), .stack > *:not(.ovl) { animation:a-fade .2s ease backwards !important; animation-delay:0s !important; }
   .ovl .panel, .toast, .chat { transform:none !important; transition:opacity .2s ease !important; }
   .btn:active, .da-tab:active, .card-press:active, .navlink:active svg { transform:none; }
   .skel::after { animation:none; } ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation:none !important; }
@@ -176,3 +176,16 @@ main.page { animation:a-rise .42s var(--ease-out) both; }
 
 a.row.is-down, button.row.is-down { background:rgb(var(--sheet-2)); }
 .card-press.is-down { transform:scale(.985); }
+
+/* ---------- phone fit ---------- */
+.ovl .panel { max-height:90vh; max-height:90dvh; overscroll-behavior:contain; }
+.ovl .panel-bd { padding-bottom:calc(20px + env(safe-area-inset-bottom)); }
+.ledger .v { overflow-wrap:anywhere; }
+@media (max-width:639px){ .ledger .big { font-size:clamp(22px, 6.6vw, 40px); } }
+@media (max-width:639px){
+  .topbar .wordmark { font-size:13px; letter-spacing:.02em; overflow:hidden; text-overflow:ellipsis; }
+  .topbar > a { flex:1 1 0; } .topbar .wordmark + span { display:none; }
+  .topbar .tb-btn { width:36px; } .topbar .tb-txt { padding:0 6px; }
+}
+/* the top-right menu scrolls above the bottom bar instead of running under it */
+details.relative > .sheet.rows { max-height:calc(100vh - 160px); max-height:calc(100dvh - 160px - env(safe-area-inset-bottom)); overflow-y:auto; overscroll-behavior:contain; }
