@@ -156,20 +156,23 @@ def register(app):
                 pin = (request.form.get("pin") or "").strip()
                 if "h" not in _DUMMY:
                     _DUMMY["h"] = generate_password_hash("0000")
+                # reserve the attempt BEFORE checking the PIN, so a burst of parallel guesses cannot all slip through
+                security.record_failure(academy, "portal:" + slug)
+                security.record_failure(academy, "pip:" + ip)
+                con.execute("UPDATE coaches SET portal_fails=COALESCE(portal_fails,0)+1 WHERE id=?", (coach["id"],))
+                con.commit()
+                coach = con.execute("SELECT * FROM coaches WHERE id=?", (coach["id"],)).fetchone()
+                if (coach["portal_fails"] or 0) > HARD_LIMIT or _count(con, "portal:" + slug) > WRONG_LIMIT \
+                        or _count(con, "pip:" + ip) > IP_LIMIT:
+                    return _page("locked", academy, 429)
                 good = check_password_hash(coach["portal_pin_hash"] or _DUMMY["h"], pin)   # constant-time compare
                 if not (good and coach["portal_pin_hash"] and re.fullmatch(r"\d{4}", pin)):
-                    security.record_failure(academy, "portal:" + slug)
-                    security.record_failure(academy, "pip:" + ip)
-                    con.execute("UPDATE coaches SET portal_fails=COALESCE(portal_fails,0)+1 WHERE id=?",
-                                (coach["id"],))
-                    con.commit()
-                    coach = con.execute("SELECT * FROM coaches WHERE id=?", (coach["id"],)).fetchone()
-                    if _locked(con, coach):
-                        return _page("locked", academy, 429)
+                    if (coach["portal_fails"] or 0) >= HARD_LIMIT or _count(con, "portal:" + slug) >= WRONG_LIMIT:
+                        return _page("locked", academy, 429)      # this wrong PIN used up the allowance
                     return _page("form", academy, 401, error=True)
                 with db.atomic(con):
                     con.execute("UPDATE coaches SET portal_fails=0 WHERE id=?", (coach["id"],))
-                    con.execute("DELETE FROM login_attempts WHERE key=?", ("portal:" + slug,))
+                    con.execute("DELETE FROM login_attempts WHERE key IN (?,?)", ("portal:" + slug, "pip:" + ip))
                 db.record_coach_login(con, coach["id"], ip)
                 session.clear()
                 session.update(role="coach", academy=academy, coach_id=coach["id"], coach_code=coach["code"],

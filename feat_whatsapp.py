@@ -30,7 +30,7 @@ log = logging.getLogger("whatsapp")
 ACADEMY = "wolves"
 # USD per delivered message, Jordan (Rest of Middle East market). Update when Meta changes the rate card.
 RATES = {"utility": 0.0091, "marketing": 0.0392}
-MAX_RECIPIENTS = 500          # per send (a send runs inside one web request)
+MAX_RECIPIENTS = 150          # per send (a send runs inside one web request)
 SEND_DELAY = 0.05             # seconds between API calls (about 20 msg/s, far under Meta's default limit)
 CONFIRM_MAX_AGE = 1800        # seconds the preview stays confirmable
 FIELDS = ("player_name", "group_name", "session_time")

@@ -22,8 +22,8 @@ def _sheet(wb, title, headers, rows, rtl=True):
         c.fill = HEADER_FILL
         c.font = HEADER_FONT
         c.alignment = Alignment(horizontal="center")
-    for r in rows:
-        ws.append(list(r))
+    for r in rows:   # text starting with = + - @ would run as a formula in Excel: force it to text
+        ws.append([("'" + v) if isinstance(v, str) and v[:1] in ("=", "+", "-", "@", "\t", "\r") else v for v in r])
     # auto column widths
     for i, h in enumerate(headers, 1):
         width = len(str(h)) + 4

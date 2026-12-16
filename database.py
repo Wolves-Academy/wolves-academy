@@ -395,12 +395,6 @@ class _PgConn:
     def rollback(self):
         pass
 
-    def rollback(self):
-        pass
-
-    def rollback(self):
-        pass
-
     def close(self):
         _pg_pool().putconn(self.raw)
 
@@ -629,8 +623,12 @@ def _enable_rls(con, sql):
     if is_postgres():
         # Supabase also serves every public table over its web API; with row level security on
         # and no policies that API sees nothing, while this app (the table owner) is unaffected
+        on = {r[0] for r in con.execute(
+            "SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace "
+            "WHERE n.nspname=? AND c.relrowsecurity", (_schema(),)).fetchall()}
         for t in re.findall(r"CREATE TABLE IF NOT EXISTS (\w+)", sql):
-            con.execute(f"ALTER TABLE {t} ENABLE ROW LEVEL SECURITY")
+            if t not in on:      # ENABLE takes a heavy lock on a live table, so only when it is needed
+                con.execute(f"ALTER TABLE {t} ENABLE ROW LEVEL SECURITY")
 
 
 def _migrate(con):
@@ -1366,6 +1364,7 @@ def reset_finance(con, include_recurring=False):
     exp_where = "" if include_recurring else " WHERE COALESCE(recurring,0)=0"
     counts["expenses"] = con.execute("SELECT COUNT(*) n FROM expenses" + exp_where).fetchone()["n"]
     con.execute("DELETE FROM payments")
+    con.execute("DELETE FROM makeups")
     con.execute("DELETE FROM subscriptions")
     con.execute("DELETE FROM salary_payouts")
     con.execute("DELETE FROM expenses" + exp_where)

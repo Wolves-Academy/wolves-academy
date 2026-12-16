@@ -16,7 +16,7 @@ import urllib.parse
 from datetime import date, datetime, timedelta
 from functools import wraps
 
-from flask import (Flask, abort, jsonify, redirect, render_template, request,
+from flask import (Flask, Response, abort, jsonify, redirect, render_template, request,
                    send_file, session, url_for)
 
 import database as db
@@ -42,7 +42,20 @@ app = Flask(__name__)
 # only the server knows (the integration's JWT secret, or a hash of the database URL)
 app.secret_key = (os.environ.get("WSA_SECRET") or os.environ.get("SUPABASE_JWT_SECRET")
                   or (hashlib.sha256(("wsa:" + db._pg_url()).encode()).hexdigest() if db._pg_url() else None)
-                  or "wolves-sports-academy-local-secret-2026")
+                  or None)
+if not app.secret_key:
+    # laptop use: a random key kept in a gitignored file (never a constant in the public repo)
+    _kf = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".wsa_secret")
+    try:
+        app.secret_key = open(_kf).read().strip()
+    except OSError:
+        app.secret_key = ""
+    if len(app.secret_key) < 32:
+        app.secret_key = os.urandom(32).hex()
+        try:
+            open(_kf, "w").write(app.secret_key)
+        except OSError:
+            pass
 app.json.ensure_ascii = False
 security.init(app)
 
@@ -157,7 +170,12 @@ def service_worker():
 
 @app.route("/manifest.webmanifest")
 def manifest():
-    return send_file(os.path.join(BASE_DIR, "static", "manifest.webmanifest"), mimetype="application/manifest+json")
+    with open(os.path.join(BASE_DIR, "static", "manifest.webmanifest"), encoding="utf-8") as f:
+        m = json.load(f)
+    a = db.academy_info()                 # the installed app carries the name of the academy you signed in to
+    m.update(name=a["name_en"], short_name=a["name_en"].split(" ")[0], id="/?a=" + db.current_academy(),
+             description="Players, attendance, coaches and money for " + a["name_en"] + ".")
+    return Response(json.dumps(m), mimetype="application/manifest+json")
 
 
 @app.route("/login", methods=["GET", "POST"])
@@ -169,11 +187,12 @@ def login():
         pin = (request.form.get("pin") or "").strip()
         nxt = security.safe_local(request.args.get("next"), "")
         store = "amman" if chosen == "intake" else chosen          # where failures are counted
-        if security.too_many_failures(store):
+        if not security.attempt(store):
             return render_template("login.html", error=translate(current_lang(), "too_many_tries"),
                                    chosen=chosen), 429
         if chosen == "intake":
             if security.intake_code_ok(pin):
+                security.clear(store)
                 session.clear()
                 session.update(role="intake")
                 session.permanent = True
@@ -194,17 +213,18 @@ def login():
                 finally:
                     con.close()
             if is_admin:
+                security.clear(store)
                 session.clear()
                 session.update(role="admin", academy=chosen)
                 session.permanent = True
                 return redirect(nxt or url_for("dashboard"))
             if coach:
+                security.clear(store)
                 session.clear()
                 session.update(role="coach", academy=chosen, coach_id=coach["id"], coach_code=coach["code"],
                                coach_name=coach["name"])
                 session.permanent = True
                 return redirect(nxt if nxt.startswith("/checkin/") else url_for("attendance_page"))
-        security.record_failure(store)
         error = error or translate(current_lang(), "wrong_pin")
     return render_template("login.html", error=error, chosen=chosen)
 
@@ -1686,13 +1706,13 @@ def groups_page():
 # ---------------- assistant (fake AI) ----------------
 
 @app.route("/api/assistant/suggestions")
-@require_role("admin", "coach")
+@require_role("admin")
 def api_assistant_suggestions():
     return jsonify({"suggestions": ai.SUGGESTIONS.get(current_lang(), ai.SUGGESTIONS["en"])})
 
 
 @app.route("/api/assistant", methods=["POST"])
-@require_role("admin", "coach")
+@require_role("admin")
 def api_assistant():
     q = (request.get_json(force=True).get("q") or "").strip()
     lang = current_lang()
@@ -2012,7 +2032,7 @@ def coach_checkin_page():
 @require_role("admin")
 def api_checkin_qr():
     con = db.get_db()
-    url = f"{coach_access_url()}/checkin/{db.new_checkin_token(con)}"
+    url = f"{coach_access_url()}/checkin/{db.new_checkin_token(con)}?a={db.current_academy()}"
     inn = _checked_in_today(con)
     con.close()
     return jsonify({"qr": _qr_svg_uri(url), "in": inn})
@@ -2027,13 +2047,16 @@ def coach_wa_checkin(cid):
     if not c or not c["phone"]:
         con.close()
         abort(404)
-    url = f"{coach_access_url()}/checkin/{db.new_checkin_token(con, cid)}"
+    url = f"{coach_access_url()}/checkin/{db.new_checkin_token(con, cid)}?a={db.current_academy()}"
     con.close()
     return redirect(wa_link(c["phone"], translate(current_lang(), "w_wa_checkin_msg", n=c["name"], u=url)))
 
 
 @app.route("/checkin/<token>", methods=["GET", "POST"])
 def checkin_link(token):
+    a = request.args.get("a")
+    if not session.get("academy") and a in db.ACADEMIES:
+        db.set_academy(a)                 # a coach opening the WhatsApp link has no session yet
     con = db.get_db()
     tok = db.checkin_token(con, token)
     if not tok:

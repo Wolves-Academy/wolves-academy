@@ -22,10 +22,15 @@
         <details class="end">
           <summary class="btn btn-ink btn-sm">{{ t('wo_convert') }}</summary>
           <form class="grid gap-2 mt-2" onsubmit="return woConvert(this, {{ r.id }})">
+            {% if pkgs() %}<select name="package_id" class="inp inp-sm" onchange="const o=this.selectedOptions[0]; if(o.dataset.s){this.form.sessions.value=o.dataset.s; this.form.price.value=o.dataset.p;}">
+              <option value="">-</option>
+              {% for b in pkgs() %}<option value="{{ b.id }}" data-s="{{ b.sessions }}" data-p="{{ b.price }}">{{ b.name_ar if lang == 'ar' else b.name_en }} · {{ b.sessions }} · {{ b.price }}</option>{% endfor %}
+            </select>{% endif %}
             <input name="sessions" type="number" min="1" value="{{ settings.sessions_per_month }}" class="inp inp-sm num" aria-label="{{ t('wo_sessions') }}" required>
             <input name="price" type="number" min="0" step="0.001" value="{{ settings.monthly_price }}" class="inp inp-sm num" aria-label="{{ t('wo_price') }}" required>
             <input name="start_date" type="date" value="{{ today }}" class="inp inp-sm num" required>
-            <select name="method" class="inp inp-sm">{% for m in methods %}<option value="{{ m }}">{{ m }}</option>{% endfor %}</select>
+            <select name="method" class="inp inp-sm"><option value="cash">{{ t('cash') }}</option><option value="cliq">CliQ</option></select>
+            <input name="bank_amount" type="number" min="0" step="0.001" class="inp inp-sm num" placeholder="CliQ" aria-label="CliQ">
             <button class="btn btn-ink btn-sm">{{ t('wo_convert') }}</button>
           </form>
         </details>

@@ -17,7 +17,7 @@ import database as db
 INTAKE_ENDPOINTS = {"intake_page", "intake_add", "login", "logout", "static", "service_worker", "manifest",
                     "set_lang", "healthz", "intake_groups"}
 FAIL_LIMIT_IP = 5            # wrong codes per IP in the window
-FAIL_LIMIT_ALL = 40          # wrong codes per academy in the window (rotating IPs)
+FAIL_LIMIT_ALL = 200          # wrong codes per academy in the window (rotating IPs)
 WINDOW_MIN = 15
 
 
@@ -32,7 +32,8 @@ def client_ip():
 def safe_local(url, fallback="/"):
     """Only same-site relative paths survive; '//evil.com', 'http://x', backslashes do not."""
     url = (url or "").strip()
-    if url.startswith("/") and not url.startswith("//") and "\\" not in url and "\n" not in url and "\r" not in url:
+    import re
+    if url.startswith("/") and not url.startswith("//") and "\\" not in url and not re.search(r"[\x00-\x20\x7f]", url):
         return url
     return fallback
 
@@ -137,3 +138,34 @@ def _deny(code, to=None):
     if request.path.startswith("/api/") or request.method != "GET" or to is None:
         return jsonify({"error": "forbidden"}), code
     return redirect(url_for(to))
+
+
+def attempt(academy, key=None):
+    """Count this try first, then decide: parallel guesses cannot all pass a check-then-record gap."""
+    record_failure(academy, key)
+    return not too_many_failures_over(academy, key)
+
+
+def too_many_failures_over(academy, key=None):
+    """Like too_many_failures, but the try just recorded counts, so the limit is exceeded, not reached."""
+    since = (datetime.now(timezone.utc) - timedelta(minutes=WINDOW_MIN)).strftime("%Y-%m-%dT%H:%M:%S")
+    with db.use_academy(academy):
+        con = db.get_db()
+        try:
+            ip_n = con.execute("SELECT COUNT(*) c FROM login_attempts WHERE key=? AND at>?",
+                               (key or "ip:" + client_ip(), since)).fetchone()["c"]
+            all_n = con.execute("SELECT COUNT(*) c FROM login_attempts WHERE key LIKE 'ip:%' AND at>?",
+                                (since,)).fetchone()["c"]
+        finally:
+            con.close()
+    return ip_n > FAIL_LIMIT_IP or all_n > FAIL_LIMIT_ALL
+
+
+def clear(academy, key=None):
+    with db.use_academy(academy):
+        con = db.get_db()
+        try:
+            con.execute("DELETE FROM login_attempts WHERE key=?", (key or "ip:" + client_ip(),))
+            con.commit()
+        finally:
+            con.close()

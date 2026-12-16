@@ -12,7 +12,7 @@ import database as db
 from i18n import translate
 
 SOURCES = ("instagram", "friend", "school", "walk_in", "whatsapp", "other")
-METHODS = ("cash", "cliq", "card", "bank")
+METHODS = ("cash", "cliq", "card", "bank")      # the form offers cash and cliq
 SLOT_CAPACITY = 1          # private sessions: one player per slot and day (regular roster + make-ups)
 PENDING_DAYS = 60          # absences older than this are no longer offered a make-up
 
@@ -44,7 +44,7 @@ def _lang():
 
 # ---------------- trials ----------------
 
-def convert_trial(con, pid, sessions, price, start_date, method="cash"):
+def convert_trial(con, pid, sessions, price, start_date, method="cash", package_id=None, bank_amount=None):
     """Approve a trial and start its package. The hook a named package (slice 2) will call as well."""
     p = con.execute("SELECT * FROM players WHERE id=?", (pid,)).fetchone()
     if not p or p["lead"] != "trial" or p["status"] not in ("pending", "active"):
@@ -53,7 +53,8 @@ def convert_trial(con, pid, sessions, price, start_date, method="cash"):
         raise OpsError("joined")
     with db.atomic(con):
         con.execute("UPDATE players SET status='active' WHERE id=? AND status='pending'", (pid,))
-        sid, _ = db.create_subscription(con, pid, start_date, price=price, sessions_total=sessions, method=method)
+        sid, _ = db.create_subscription(con, pid, start_date, price=price, sessions_total=sessions, method=method,
+                                        package_id=package_id, bank_amount=bank_amount)
     return sid
 
 
@@ -336,7 +337,17 @@ def register(app):
             raise OpsError("invalid")
         if sessions < 1 or price < 0 or f.get("method", "cash") not in METHODS:
             raise OpsError("invalid")
-        return convert_trial(con, pid, sessions, price, start, f.get("method", "cash"))
+        pkg = f.get("package_id") or ""
+        pkg = int(pkg) if pkg.isdigit() else None
+        bank = None
+        if f.get("method") == "cliq" and (f.get("bank_amount") or "").strip():
+            try:
+                bank = float(f["bank_amount"])
+            except ValueError:
+                raise OpsError("invalid")
+            if bank < 0 or bank > price:
+                raise OpsError("invalid")
+        return convert_trial(con, pid, sessions, price, start, f.get("method", "cash"), pkg, bank)
 
     @app.route("/trials/<int:pid>/decline", methods=["POST"])
     @wolves

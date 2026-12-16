@@ -29,3 +29,5 @@ review/
 .env*
 
 *.db
+
+.wsa_secret

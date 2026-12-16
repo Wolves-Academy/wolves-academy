@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#EEF0F3" id="themeColor">
-<title>{% block title %}Wolves Sports Academy{% endblock %} · Wolves Sports Academy</title>
+<title>{% block title %}{{ academy.name_en }}{% endblock %} · {{ academy.name_en }}</title>
 <link rel="icon" type="image/png" href="/static/icon-192.png">
 <meta name="academy" content="{{ academy_slug }}">
 <link rel="manifest" href="/manifest.webmanifest">
@@ -12,7 +12,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="Wolves">
+<meta name="apple-mobile-web-app-title" content="{{ academy.name_en.split(' ')[0] }}">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <!-- fonts load without holding up the first paint (system font shows until they arrive) -->
@@ -323,7 +323,7 @@
 <aside class="rail" aria-label="Main">
   <a href="/" class="brand flex flex-col items-start gap-2.5">
     {{ logo('w-[86px]') }}
-    <span class="wordmark">WOLVES SPORTS ACADEMY</span>
+    <span class="wordmark">{{ (academy.name_ar if lang == 'ar' else academy.name_en)|upper }}</span>
   </a>
   <nav class="flex flex-col gap-0.5">
     {% for href, ic, label, on in NAV %}
@@ -353,10 +353,10 @@
 
 <!-- phone: top bar -->
 <header class="topbar">
-  <a href="/" class="flex items-center gap-2.5 min-w-0" aria-label="Wolves Sports Academy">
+  <a href="/" class="flex items-center gap-2.5 min-w-0" aria-label="{{ academy.name_en }}">
     {{ logo('w-[44px]') }}
     <span class="min-w-0 leading-none">
-      <span class="wordmark block whitespace-nowrap">WOLVES<span class="hidden sm:inline"> SPORTS ACADEMY</span></span>
+      <span class="wordmark block whitespace-nowrap">{{ (academy.name_ar if lang == 'ar' else academy.name_en)|upper }}</span>
       <span class="block text-[11px] text-faint mt-1">{% if role == 'coach' %}{{ coach_name or t('coach_mode') }} · {% endif %}<span class="num">{{ BUILD.split(' ')[0] }}</span></span>
     </span>
   </a>
