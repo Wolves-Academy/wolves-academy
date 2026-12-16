@@ -64,6 +64,11 @@
     <tr><td>{{ t('name') }}</td><td>{{ pm.full_name }}</td></tr>
     <tr><td>{{ t('date') }}</td><td class="num">{{ pm.date }}</td></tr>
     <tr><td>{{ t('method') }}</td><td>{{ t(pm.method) if pm.method in ['cash','cliq','other'] else pm.method }}</td></tr>
+    {% if pm.bank_amount is not none %}
+    <tr><td>{{ t('cq_bank_received') }}</td><td class="num">{{ '%g'|format(pm.bank_amount) }} JD</td></tr>
+    {% if pm.bank_amount < pm.amount %}<tr><td>{{ t('cq_fee_label') }}</td><td class="num">{{ '%g'|format(((pm.amount - pm.bank_amount) * 100)|round(1)) }} {{ t('cq_qirsh') }}</td></tr>{% endif %}
+    {% endif %}
+    {% if sub and sub.package_name %}<tr><td>{{ t('bundle') }}</td><td>{{ sub.package_name }}</td></tr>{% endif %}
     {% if sub %}
     <tr><td>{{ t('subscription') }}</td><td class="num">{{ sub.start_date }} → {{ sub.expiry_date }}</td></tr>
     <tr><td>{{ t('sessions_count') }}</td><td><span class="num">{{ sub.sessions_total }}</span>

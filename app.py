@@ -723,14 +723,19 @@ def player_form(pid=None):
                 db.freeze_player(con, new_id)
             # a new player normally means they just paid, start their subscription
             if f.get("create_sub"):
-                db.create_subscription(
-                    con, new_id,
-                    f.get("sub_start") or f.get("join_date") or date.today().isoformat(),
-                    price=(f.get("sub_price") or None),
-                    sessions_total=(f.get("sub_sessions") or None),
-                    method=(f.get("sub_method") or "cash"),
-                    amount=(f.get("sub_paid") if f.get("sub_paid") not in (None, "") else (f.get("sub_price") or None)),
-                    pay_date=_iso(f.get("sub_pay_date")))
+                try:
+                    db.create_subscription(
+                        con, new_id,
+                        f.get("sub_start") or f.get("join_date") or date.today().isoformat(),
+                        price=(f.get("sub_price") or None),
+                        sessions_total=(f.get("sub_sessions") or None),
+                        method=(f.get("sub_method") or "cash"),
+                        amount=(f.get("sub_paid") if f.get("sub_paid") not in (None, "") else (f.get("sub_price") or None)),
+                        pay_date=_iso(f.get("sub_pay_date")), package_id=f.get("sub_package"),
+                        bank_amount=f.get("sub_bank"))
+                except ValueError:       # bad bank amount: the player is saved, finish the package on the card
+                    con.close()
+                    return redirect(url_for("player_card", pid=new_id) + "#renew")
             con.close()
             return redirect(url_for("player_card", pid=new_id))
     groups = con.execute("SELECT * FROM groups").fetchall()
@@ -890,12 +895,17 @@ def api_renew(pid):
     data = request.get_json(force=True)
     con = db.get_db()
     start = _iso(data.get("start_date")) or date.today().isoformat()
-    sub_id, receipt = db.create_subscription(
-        con, pid, start,
-        price=data.get("price"), amount=data.get("amount"),
-        sessions_total=data.get("sessions_total"),
-        method=data.get("method", "cash"), note=data.get("note", ""),
-        pay_date=_iso(data.get("pay_date")))
+    try:
+        sub_id, receipt = db.create_subscription(
+            con, pid, start,
+            price=data.get("price"), amount=data.get("amount"),
+            sessions_total=data.get("sessions_total"),
+            method=data.get("method", "cash"), note=data.get("note", ""),
+            pay_date=_iso(data.get("pay_date")), package_id=data.get("package_id"),
+            bank_amount=data.get("bank_amount"))
+    except ValueError:
+        con.close()
+        return jsonify({"error": "bank_amount"}), 400
     sub = con.execute("SELECT expiry_date FROM subscriptions WHERE id=?", (sub_id,)).fetchone()
     con.close()
     return jsonify({"ok": True, "subscription_id": sub_id, "receipt_no": receipt,
@@ -914,8 +924,13 @@ def api_pay(pid):
     if amount <= 0:
         return jsonify({"error": "amount"}), 400
     con = db.get_db()
-    receipt = db.add_payment(con, pid, amount, _iso(data.get("pay_date")),
-                             data.get("method", "cash"), (data.get("note") or "").strip())
+    try:
+        receipt = db.add_payment(con, pid, amount, _iso(data.get("pay_date")),
+                                 data.get("method", "cash"), (data.get("note") or "").strip(),
+                                 bank_amount=data.get("bank_amount"))
+    except ValueError:
+        con.close()
+        return jsonify({"error": "bank_amount"}), 400
     bal = db.player_balance(con, pid)
     con.close()
     return jsonify({"ok": True, "receipt_no": receipt, "balance": bal})
@@ -1065,8 +1080,13 @@ def payment_edit(pay_id):
         method = (f.get("method") or pay["method"]).strip()
         pdate = (f.get("date") or pay["date"]).strip()
         note = (f.get("note") if f.get("note") is not None else pay["note"]).strip()
-        con.execute("UPDATE payments SET amount=?, method=?, date=?, note=? WHERE id=?",
-                    (amount, method, pdate, note, pay_id))
+        try:   # CliQ: what reached the bank (blank = the same as amount); other methods clear it
+            bank = db.norm_bank(amount, method, f["bank_amount"] if "bank_amount" in f else pay["bank_amount"])
+        except ValueError:
+            con.close()
+            return jsonify({"error": "bank_amount"}), 400
+        con.execute("UPDATE payments SET amount=?, method=?, date=?, note=?, bank_amount=? WHERE id=?",
+                    (amount, method, pdate, note, bank, pay_id))
         con.commit()
     pid = pay["player_id"] if pay else None
     con.close()
@@ -1832,7 +1852,8 @@ def finance_page():
     owed = with_owed_wa(db.money_owed(con, st))
     balance = db.cash_balance(con, st)
     weekly = db.weekly_cash(con, 8, st)
-    fixed_monthly = db.month_salaries(con, month) + db.month_expense_total(con, month, st, projected=True)
+    fixed_monthly = (db.month_salaries(con, month) + db.month_expense_total(con, month, st, projected=True)
+                     - db.cliq_fee(con, month, True))     # the bank fee follows revenue, it is not fixed
     runway = round(balance / fixed_monthly, 1) if fixed_monthly > 0 and balance > 0 else None
     sessions_held = db.month_sessions(month, st)
     salaries_owed = db.salaries_unpaid(con)

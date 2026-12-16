@@ -331,6 +331,8 @@
     <a href="/coaches" class="navlink {% if request.path.startswith('/coaches') %}active{% endif %}">{{ icon('whistle','w-[18px] h-[18px]') }}{{ t('w_nav_coaches') }}</a>
     <a href="/reports/weekly" class="navlink {% if request.path.startswith('/reports') %}active{% endif %}">{{ icon('file','w-[18px] h-[18px]') }}{{ t('w_nav_reports') }}</a>
     <a href="/groups" class="navlink {% if request.path.startswith('/groups') %}active{% endif %}">{{ icon('grid','w-[18px] h-[18px]') }}{{ t('nav_groups') }}</a>
+    <a href="/renewals" class="navlink {% if request.path.startswith('/renewals') %}active{% endif %}">{{ icon('calendar','w-[18px] h-[18px]') }}{{ t('rn_nav') }}</a>
+    <a href="/packages" class="navlink {% if request.path.startswith('/packages') %}active{% endif %}">{{ icon('grid','w-[18px] h-[18px]') }}{{ t('pk_nav') }}</a>
     <a href="/events" class="navlink {% if request.path.startswith('/events') %}active{% endif %}">{{ icon('calendar','w-[18px] h-[18px]') }}{{ t('nav_events') }}</a>
     <a href="/settings" class="navlink {% if request.path.startswith('/settings') %}active{% endif %}">{{ icon('settings','w-[18px] h-[18px]') }}{{ t('settings') }}</a>
     {% endif %}
@@ -368,6 +370,8 @@
         <a class="row" href="/reports/weekly">{{ icon('file','w-4 h-4') }}{{ t('w_report_weekly') }}</a>
         <a class="row" href="/reports/trials">{{ icon('file','w-4 h-4') }}{{ t('w_report_trials') }}</a>
         <a class="row" href="/groups">{{ icon('grid','w-4 h-4') }}{{ t('nav_groups') }}</a>
+        <a class="row" href="/renewals">{{ icon('calendar','w-4 h-4') }}{{ t('rn_nav') }}</a>
+        <a class="row" href="/packages">{{ icon('grid','w-4 h-4') }}{{ t('pk_nav') }}</a>
         <a class="row" href="/events">{{ icon('calendar','w-4 h-4') }}{{ t('nav_events') }}</a>
         <a class="row" href="/settings">{{ icon('settings','w-4 h-4') }}{{ t('settings') }}</a>
         <a class="row" href="/payments">{{ icon('file','w-4 h-4') }}{{ t('nav_payments') }}</a>
@@ -539,6 +543,7 @@ const Bot = {
  var f=window.fetch;window.fetch=function(u,o){o=o||{};if(o.method&&o.method.toUpperCase()!=='GET'){o.headers=new Headers(o.headers||{});o.headers.set('X-Academy',a);}return f.call(this,u,o);};
  document.addEventListener('submit',function(e){var fm=e.target;if(fm.method&&fm.method.toLowerCase()==='post'&&!fm.querySelector('[name=_academy]')){var i=document.createElement('input');i.type='hidden';i.name='_academy';i.value=a;fm.appendChild(i);}},true);})();
 </script>
+<script src="/static/f_money.js?v={{ ASSET_V }}"></script>
 {% block scripts %}{% endblock %}
 </body>
 </html>

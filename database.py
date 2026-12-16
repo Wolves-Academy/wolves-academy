@@ -643,6 +643,7 @@ def _init_body(con):
     _migrate(con)
     for extra in EXTRA_SCHEMA:
         con.executescript(extra)
+    _enable_rls(con, "".join(EXTRA_SCHEMA))      # feature tables exist only now, not when _migrate ran
     for fn in EXTRA_MIGRATIONS:
         fn(con)
     if con.execute("SELECT COUNT(*) c FROM groups").fetchone()["c"] == 0 and _ACAD.get() == "amman":
@@ -696,6 +697,14 @@ def _init_body(con):
     con.commit()
 
 
+def _enable_rls(con, sql):
+    if is_postgres():
+        # Supabase also serves every public table over its web API; with row level security on
+        # and no policies that API sees nothing, while this app (the table owner) is unaffected
+        for t in re.findall(r"CREATE TABLE IF NOT EXISTS (\w+)", sql):
+            con.execute(f"ALTER TABLE {t} ENABLE ROW LEVEL SECURITY")
+
+
 def _migrate(con):
     """Add columns introduced after the first release, without touching existing data."""
     cols = _columns(con, "players")
@@ -737,11 +746,7 @@ def _migrate(con):
     if ecols and "qty" not in ecols:
         con.execute("ALTER TABLE expenses ADD COLUMN qty REAL DEFAULT 1")
         con.execute("ALTER TABLE expenses ADD COLUMN unit_price REAL")
-    if is_postgres():
-        # Supabase also serves every public table over its web API; with row level security on
-        # and no policies that API sees nothing, while this app (the table owner) is unaffected
-        for t in re.findall(r"CREATE TABLE IF NOT EXISTS (\w+)", SCHEMA + "".join(EXTRA_SCHEMA)):
-            con.execute(f"ALTER TABLE {t} ENABLE ROW LEVEL SECURITY")
+    _enable_rls(con, SCHEMA)
     # players frozen before freeze periods existed get an open freeze row
     for p in con.execute("SELECT id, frozen_at FROM players WHERE status='frozen' AND frozen_at IS NOT NULL").fetchall():
         has = con.execute("SELECT 1 FROM player_freezes WHERE player_id=? AND end_date IS NULL",
@@ -1264,8 +1269,18 @@ def subscription_expiry(start_date, sessions_total, settings=None):
     return (_d(start_date) + timedelta(days=int(settings.get("expiry_days", 35)))).isoformat()
 
 
+def norm_bank(amount, method, bank):
+    """bank_amount to store: None unless a CliQ payment names what reached the bank (0 <= bank <= amount)."""
+    if method != "cliq" or bank in (None, ""):
+        return None
+    bank = float(bank)
+    if not (0 <= bank <= float(amount)) or bank != bank:
+        raise ValueError("bank_amount")
+    return round(bank, 3)
+
+
 def create_subscription(con, player_id, start_date, price=None, sessions_total=None,
-                        method="cash", note="", amount=None, pay_date=None):
+                        method="cash", note="", amount=None, pay_date=None, package_id=None, bank_amount=None):
     """New subscription + payment in one flow. `price` is what the package costs,
     `amount` what was actually handed over now (less = balance owed; 0 = nothing
     paid yet, no payment row). Returns (sub_id, receipt_no or None)."""
@@ -1273,6 +1288,7 @@ def create_subscription(con, player_id, start_date, price=None, sessions_total=N
     price = float(price if price not in (None, "") else st["monthly_price"])
     sessions_total = int(sessions_total if sessions_total not in (None, "") else st["sessions_per_month"])
     amount = float(amount if amount not in (None, "") else price)
+    bank = norm_bank(amount, method, bank_amount) if amount > 0 else None
     expiry = subscription_expiry(start_date, sessions_total, st)
     con.execute(
         "UPDATE subscriptions SET status='finished' WHERE player_id=? AND status='active'", (player_id,)
@@ -1283,29 +1299,37 @@ def create_subscription(con, player_id, start_date, price=None, sessions_total=N
         (player_id, start_date, sessions_total, price, expiry),
     )
     sub_id = cur.lastrowid
+    pk = con.execute("SELECT id, name_en, name_ar FROM packages WHERE id=?", (int(package_id),)).fetchone() \
+        if str(package_id or "").isascii() and str(package_id or "").isdecimal() and len(str(package_id)) < 9 else None
+    if pk:        # which named package was sold (the price and sessions above stay what was typed)
+        con.execute("UPDATE subscriptions SET package_id=?, package_name=? WHERE id=?",
+                    (pk["id"], pk["name_en"] or pk["name_ar"], sub_id))
     receipt = None
     if amount > 0:
         receipt = next_receipt_no(con)
         con.execute(
-            "INSERT INTO payments (player_id,subscription_id,amount,date,method,note,receipt_no) VALUES (?,?,?,?,?,?,?)",
-            (player_id, sub_id, amount, pay_date or today_str(), method, note, receipt),
+            "INSERT INTO payments (player_id,subscription_id,amount,date,method,note,receipt_no,bank_amount) "
+            "VALUES (?,?,?,?,?,?,?,?)",
+            (player_id, sub_id, amount, pay_date or today_str(), method, note, receipt, bank),
         )
     con.commit()
     refresh_unpaid(con, player_id, st)
     return sub_id, receipt
 
 
-def add_payment(con, player_id, amount, pay_date=None, method="cash", note="", sub_id=None):
+def add_payment(con, player_id, amount, pay_date=None, method="cash", note="", sub_id=None, bank_amount=None):
     """Record money received against a player's balance (attached to their
     latest subscription unless one is given). Returns the receipt number."""
     if sub_id is None:
         row = con.execute("SELECT id FROM subscriptions WHERE player_id=? ORDER BY start_date DESC, id DESC LIMIT 1",
                           (player_id,)).fetchone()
         sub_id = row["id"] if row else None
+    bank = norm_bank(amount, method, bank_amount)
     receipt = next_receipt_no(con)
     con.execute(
-        "INSERT INTO payments (player_id,subscription_id,amount,date,method,note,receipt_no) VALUES (?,?,?,?,?,?,?)",
-        (player_id, sub_id, float(amount), pay_date or today_str(), method, note, receipt))
+        "INSERT INTO payments (player_id,subscription_id,amount,date,method,note,receipt_no,bank_amount) "
+        "VALUES (?,?,?,?,?,?,?,?)",
+        (player_id, sub_id, float(amount), pay_date or today_str(), method, note, receipt, bank))
     con.commit()
     return receipt
 
@@ -1633,6 +1657,29 @@ def month_expense_rows(con, month=None, settings=None, projected=False):
       from its start date (projected=True counts the whole month's schedule).
     Each row also carries `unit`, `kind` and `sessions`."""
     month = month or date.today().strftime("%Y-%m")
+    rows = _month_expense_rows(con, month, settings, projected)
+    fee = cliq_fee(con, month, projected)
+    if fee:      # one synthetic line, so net cash = gross payments - fee exactly once
+        rows.append({"id": None, "date": month + "-01", "category": "cliq_fee", "amount": fee, "note": "",
+                     "unit": fee, "kind": EXP_ONCE, "sessions": 0, "recurring": 0, "fee_row": True})
+    return rows
+
+
+def cliq_fee(con, month, projected=False):
+    """JD kept by the bank on CliQ payments dated in `month` (amount - bank_amount; only dates up to today
+    unless projected). Derived, never stored."""
+    fees = _cached(con, "cliq_fees", lambda c: [(r["date"], r["amount"] - r["bank_amount"]) for r in c.execute(
+        "SELECT date, amount, bank_amount FROM payments WHERE bank_amount IS NOT NULL AND bank_amount<amount"
+    ).fetchall()])
+    if fees is None:
+        fees = [(r["date"], r["amount"] - r["bank_amount"]) for r in con.execute(
+            "SELECT date, amount, bank_amount FROM payments WHERE bank_amount IS NOT NULL AND bank_amount<amount "
+            "AND date LIKE ?", (month + "%",)).fetchall()]
+    today = today_str()
+    return round(sum(f for d, f in fees if d.startswith(month) and (projected or d <= today)), 3)
+
+
+def _month_expense_rows(con, month, settings, projected):
     if not _has_recurring(con):
         return [dict(r, unit=r["amount"], kind=EXP_ONCE, sessions=0)
                 for r in con.execute("SELECT * FROM expenses WHERE date LIKE ?", (month + "%",)).fetchall()]

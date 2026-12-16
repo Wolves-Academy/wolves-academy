@@ -57,6 +57,7 @@
       <div class="sheet-bd ledger-rule">
         <div class="label mb-1">{{ t('bundles_title') }}</div>
         <p class="sub mb-3">{{ t('bundles_hint') }}</p>
+        {% if pkgs() and pkgs()[0].id %}<p class="sub mb-3 text-warn">{{ t('pk_settings_hint') }} <a href="/packages" class="text-accent font-bold">{{ t('pk_title') }}</a></p>{% endif %}
         <input type="hidden" name="bundles_form" value="1">
         <div id="bundleRows" class="grid gap-2">{% for b in st.bundles %}{{ bundle_row(b) }}{% endfor %}</div>
         <button type="button" onclick="addRow('bundleRows','tplBundle')" class="btn btn-line btn-xs mt-3">{{ icon('plus','w-3.5 h-3.5') }}{{ t('add_bundle') }}</button>

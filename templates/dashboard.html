@@ -73,6 +73,12 @@
 
   <div class="grid gap-4 lg:gap-5 lg:grid-cols-2 items-start">
     <div class="stack">    <!-- renewals, ranked by days left -->
+      {% set rs = renewal_summary() %}
+      <a href="/renewals" class="sheet flex items-center gap-3 px-4 py-3">
+        <h2 class="h-sec">{{ t('rn_card_title') }}</h2>
+        <span class="num ms-auto"><b class="{{ 'text-warn' if rs.due }}">{{ rs.due }}</b> <span class="sub">{{ t('rn_card_due') }}</span></span>
+        <span class="num"><b>{{ rs.active }}</b> <span class="sub">{{ t('rn_card_active') }}</span></span>
+      </a>
       <section class="sheet">
       <div class="sheet-hd"><h2 class="h-sec">{{ t('renewal_alerts') }}</h2>
         <span class="meta">{{ t('d_ranked') }}<a href="/players?renewal=1" class="text-accent font-bold">{{ t('see_all') }}</a></span></div>

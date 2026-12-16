@@ -304,6 +304,11 @@
 
     <div class="rows ledger-rule">
       {% for e in expenses %}
+      {% if e.fee_row %}
+      <div class="row"><div class="flex-1 min-w-0"><div class="font-semibold">{{ t('exp_cat_cliq_fee') }}</div>
+        <div class="sub">{{ t('cq_fee_row_hint') }}</div></div>
+        <span class="num font-bold">−{{ '%g'|format((e.amount * 100)|round(1)) }} {{ t('cq_qirsh') }}</span></div>
+      {% else %}
       <details>
         <summary class="row">
           <div class="flex-1 min-w-0">
@@ -348,6 +353,7 @@
           </div>
         </div>
       </details>
+      {% endif %}
       {% else %}<div class="empty">{{ t('no_expenses') }}</div>{% endfor %}
     </div>
   </section>

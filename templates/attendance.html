@@ -221,16 +221,16 @@
         <div id="rName" class="sub truncate"></div></div>
       <button onclick="closeSheet('renewSheet')" class="btn btn-line btn-sm btn-icon ms-auto" aria-label="{{ t('close') }}">{{ icon('x','w-4 h-4') }}</button></div>
     <div class="panel-bd grid gap-4">
-      {% if settings.bundles %}
+      {% if pkgs() %}
       <div class="chips" role="group" aria-label="{{ t('bundle') }}">
-        {% for b in settings.bundles %}
-        <button type="button" class="da-tab bundle-opt {{ 'on' if loop.first }}" data-price="{{ b.price }}" data-sessions="{{ b.sessions }}">
+        {% for b in pkgs() %}
+        <button type="button" class="da-tab bundle-opt {{ 'on' if loop.first }}" data-price="{{ b.price }}" data-sessions="{{ b.sessions }}" data-pid="{{ b.id }}">
           {{ b.name_ar if lang == 'ar' else b.name_en }}<span class="n num">{{ b.sessions }} · {{ b.price }} JD</span></button>
         {% endfor %}
       </div>
       {% endif %}
-      {% set d_price = settings.bundles[0].price if settings.bundles else settings.monthly_price %}
-      {% set d_sessions = settings.bundles[0].sessions if settings.bundles else settings.sessions_per_month %}
+      {% set d_price = pkgs()[0].price if pkgs() else settings.monthly_price %}
+      {% set d_sessions = pkgs()[0].sessions if pkgs() else settings.sessions_per_month %}
       <div class="grid grid-cols-3 gap-3">
         <label class="field"><span class="label">{{ t('p_price') }}</span>
           <input id="rPrice" type="number" step="0.5" min="0" class="inp num" value="{{ d_price }}" data-def="{{ d_price }}"></label>
@@ -247,6 +247,10 @@
       </div>
       <label class="field"><span class="label">{{ t('method') }}</span>
         <select id="rMethod" class="inp"><option value="cash">{{ t('cash') }}</option><option value="cliq">{{ t('cliq') }}</option><option value="other">{{ t('other') }}</option></select></label>
+      <label class="field hidden" data-cliq-method="#rMethod" data-cliq-amount="#rPaid" data-fee-text="{{ t('cq_fee_text') }}" data-bad="{{ t('cq_bank_bad') }}">
+        <span class="label">{{ t('cq_bank_amount') }}</span>
+        <input id="rBank" type="number" step="0.001" min="0" class="inp num" placeholder="{{ t('cq_bank_ph') }}">
+        <span data-feeout class="sub num"></span></label>
       <div class="sheet px-3 py-2.5 text-[13.5px] grid gap-1" style="background:rgb(var(--sheet-2))">
         <div id="rPreview" class="num font-semibold"></div>
         <div id="rBack" class="text-warn hidden">{{ t('p_backdated') }}</div>
@@ -590,7 +594,7 @@ async function openRenew(p){
   if (first) first.click();
   else { $r('rPrice').value = $r('rPrice').dataset.def; $r('rPaid').value = $r('rPrice').dataset.def; $r('rSessions').value = $r('rSessions').dataset.def; }
   paidTouched = false;
-  $r('rStart').value = REAL_TODAY; $r('rPayDate').value = REAL_TODAY; $r('rMethod').value = 'cash';
+  $r('rStart').value = REAL_TODAY; $r('rPayDate').value = REAL_TODAY; $r('rMethod').value = 'cash'; $r('rBank').value = ''; $r('rMethod').dispatchEvent(new Event('change', {bubbles:true}));
   $r('rGo').disabled = false;
   openSheet('renewSheet');
   try {
@@ -633,7 +637,8 @@ async function renew(){
     const r = await fetch(`/api/players/${rPid}/renew`, { method:'POST', headers:{'Content-Type':'application/json'},
       body: JSON.stringify({ price: isNaN(price) ? null : price, amount: isNaN(paid) ? 0 : paid,
         sessions_total: parseInt($r('rSessions').value) || null, method: $r('rMethod').value,
-        start_date: $r('rStart').value, pay_date: $r('rPayDate').value }) });
+        start_date: $r('rStart').value, pay_date: $r('rPayDate').value,
+        package_id: window.PKG || null, bank_amount: $r('rBank').value || null }) });
     if (!r.ok) throw new Error(r.status);
     const d = await r.json();
     closeSheet('renewSheet');
