@@ -1,0 +1,108 @@
+# -*- coding: utf-8 -*-
+"""Finance reports, the active-player rule, and the preview guard."""
+import io
+import subprocess
+
+from harness import *
+
+MONTH = T.strftime("%Y-%m")
+
+
+def _seed(academy):
+    with db.use_academy(academy):
+        set_days(ALL7)
+        con = db.get_db()
+        a = new_player(con, "Act Kid", gid=None)
+        f = new_player(con, "Frozen Old", status="frozen", gid=None)     # frozen, package long over
+        new_player(con, "Never Kid", gid=None)
+        old = new_player(con, "Old Kid", gid=None)
+        db.create_subscription(con, a, iso(0), price=40, sessions_total=12, amount=40, method="cliq", bank_amount=39.85)
+        db.create_subscription(con, old, iso(-400), price=30, sessions_total=12, amount=30, pay_date=iso(-400))
+        db.create_subscription(con, f, iso(-200), price=5, sessions_total=1, amount=5, pay_date=iso(0))
+        con.execute("INSERT INTO events (title,kind,date,amount) VALUES ('Cup','tournament',?,100)", (iso(0),))
+        con.execute("INSERT INTO events (title,kind,date,amount) VALUES ('Later','tournament',?,999)", (iso(40),))
+        con.execute("INSERT INTO expenses (date,category,amount,note) VALUES (?,'other',7,'x')", (iso(0),))
+        con.commit()
+        con.close()
+
+
+def gate_money():
+    _seed("amman")
+    with db.use_academy("amman"):
+        con = db.get_db()
+        import feat_reports
+        d = feat_reports.build(con, MONTH)
+        fin = db.finance(con, MONTH)
+        balance = db.cash_balance(con)
+        con.close()
+    m = d["month_sources"]
+    check(m["packages"] == 40 and m["sessions"] == 5 and m["tournaments"] == 100, f"sources {m}")
+    check(m["in"] == fin["revenue"] == 145, f"matches finance revenue {m['in']} {fin['revenue']}")
+    check(m["cliq"] == 40 and m["cash"] == 5, "split by method")
+    check(abs(m["out"] - 7.15) < 0.001, f"out = expense + CliQ fee, got {m['out']}")
+    check(abs(sum(r["out"] for r in d["daily"]) + d["untied"] - m["out"]) < 0.001, "daily adds up to the month")
+    check(abs(sum(r["in"] for r in d["daily"]) - m["in"]) < 0.001, "daily money in adds up")
+    net = sum(r["net"] for r in d["yearly"])
+    check(abs(net - balance) < 0.01, f"all years net {net} = cash box {balance}")
+    am = login("amman")
+    body = get(am, "/reports").get_data(as_text=True)
+    check("Finance reports" in body and "145" in body, "page renders the totals")
+    from openpyxl import load_workbook
+    r = get(am, "/reports/export")
+    check(r.status_code == 200 and len(load_workbook(io.BytesIO(r.data)).sheetnames) == 5, "excel has five sheets")
+    am.set_cookie("lang", "ar")
+    check(get(am, "/reports?month=garbage").status_code == 200, "arabic + bad month")
+    check(get(am, "/reports/export").status_code == 200, "arabic excel")
+    wo = login("wolves")
+    with db.use_academy("wolves"):
+        con = db.get_db()
+        other = feat_reports.build(con, MONTH)
+        con.close()
+    check(other["month_sources"]["in"] == 0 and get(wo, "/reports").status_code == 200, "academies are separate")
+    check(get(appmod.app.test_client(), "/reports").status_code == 302, "login required")
+    check(get(appmod.app.test_client(), "/reports/export").status_code == 302, "export needs login")
+    return "GATE_REPORTS_MONEY_OK"
+
+
+def gate_active():
+    _seed("amman")
+    am = login("amman")
+    with db.use_academy("amman"):
+        con = db.get_db()
+        import feat_renewals
+        with appmod.app.test_request_context():
+            s = feat_renewals.standing(con, appmod)
+        con.close()
+    check((len(s["subscribed"]), len(s["frozen"]), s["none"]) == (1, 1, 2), f"standing {s}")
+    active = get(am, "/players?status=active").get_data(as_text=True)
+    inactive = get(am, "/players?status=inactive").get_data(as_text=True)
+    check("Act Kid" in active and "Frozen Old" in active and "Never Kid" not in active and "Old Kid" not in active,
+          "active filter = subscribed + frozen")
+    check("Never Kid" in inactive and "Old Kid" in inactive and "Act Kid" not in inactive, "inactive filter")
+    check("Old Kid" not in get(am, "/dashboard").get_data(as_text=True), "dashboard drops players gone 3 months")
+    check("Frozen Old" in get(am, "/renewals?tab=active").get_data(as_text=True), "frozen listed as active")
+    check("Frozen Old" not in get(am, "/renewals?tab=none").get_data(as_text=True), "frozen not in no-subscription")
+    for url in ("/analytics", "/export/all"):
+        check(get(am, url).status_code == 200, url)
+    return "GATE_ACTIVE_RULE_OK"
+
+
+def gate_preview():
+    """A blocked preview must never touch the database, not even on the 10 s self-heal retry."""
+    code = (
+        "import os,sys,time; sys.path.insert(0, os.getcwd())\n"
+        "import database as db\n"
+        "calls=[]; db.init_db=lambda *a: calls.append(1)\n"
+        "import app\n"
+        "real=time.monotonic; time.monotonic=lambda: real()+60\n"
+        "r=app.app.test_client().get('/login')\n"
+        "print(r.status_code, len(calls))\n")
+    env = dict(os.environ, VERCEL_ENV="preview")
+    env.pop("WSA_PREVIEW_DB_OK", None)
+    out = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True).stdout
+    check(out.strip().splitlines()[-1:] == ["503 0"], "blocked preview: " + out)
+    return "GATE_PREVIEW_GUARD_OK"
+
+
+if __name__ == "__main__":
+    main({"money": gate_money, "active": gate_active, "preview": gate_preview})

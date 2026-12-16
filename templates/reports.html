@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% from "_ui.html" import money %}
+{% block title %}{{ t('x_rp_title') }}{% endblock %}
+
+{% macro table(title, items, total=none, hint=none) %}
+<section class="sheet">
+  <div class="sheet-hd"><h2 class="h-sec">{{ title }}</h2></div>
+  {% if items or (total is not none and total.out) %}
+  <div class="overflow-x-auto">
+    <table class="w-full text-[13px] num">
+      <thead><tr class="label">
+        <th class="px-4 py-2 text-start">{{ t('x_rp_date') }}</th>
+        {% for c in cols %}<th class="px-3 py-2 text-end">{{ t('x_rp_' ~ c) }}</th>{% endfor %}
+      </tr></thead>
+      <tbody>
+        {% for r in items %}
+        <tr class="border-t border-edge2"><td class="px-4 py-2 whitespace-nowrap">{{ r.label }}</td>
+          {% for c in cols %}<td class="px-3 py-2 text-end {{ 'font-bold' if c == 'net' }} {{ 'text-bad' if c == 'net' and r.net < 0 }}">{{ money(r[c]) }}</td>{% endfor %}</tr>
+        {% endfor %}
+        {% if total is not none %}
+        {% if d.untied %}<tr class="border-t border-edge2"><td class="px-4 py-2" colspan="5">{{ t('x_rp_untied') }}</td>
+          <td class="px-3 py-2 text-end">{{ money(d.untied) }}</td><td class="px-3 py-2 text-end">{{ money(-d.untied) }}</td></tr>{% endif %}
+        <tr class="border-t border-edge2 font-bold"><td class="px-4 py-2">{{ t('x_rp_total') }}</td>
+          {% for c in cols %}<td class="px-3 py-2 text-end">{{ money(total[c]) }}</td>{% endfor %}</tr>
+        {% endif %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}<div class="empty">{{ t('x_rp_empty') }}</div>{% endif %}
+  {% if hint %}<div class="sheet-ft sub">{{ hint }}</div>{% endif %}
+</section>
+{% endmacro %}
+
+{% block content %}
+<div class="stack max-w-[900px]">
+  <div class="flex items-end gap-3 flex-wrap">
+    <h1 class="h-page">{{ t('x_rp_title') }}</h1>
+    <a href="/reports/export?month={{ month }}" class="btn btn-ink btn-sm ms-auto">{{ icon('file','w-4 h-4') }}{{ t('x_rp_export') }}</a>
+    <form method="get">
+      <select name="month" onchange="this.form.submit()" class="inp inp-sm num !w-auto" aria-label="{{ t('x_rp_date') }}">
+        {% for m in months %}<option value="{{ m }}" {% if m==month %}selected{% endif %}>{{ m }}</option>{% endfor %}
+      </select>
+    </form>
+  </div>
+
+  <section class="statement">
+    <div class="ledger" style="--cols:3">
+      <a href="/renewals?tab=active"><div class="k">{{ t('x_rp_subscribed') }}</div><div class="v mid num">{{ counts.subscribed }}</div></a>
+      <a href="/players?status=frozen"><div class="k">{{ t('x_rp_frozen') }}</div><div class="v mid num">{{ counts.frozen }}</div></a>
+      <a href="/renewals?tab=none"><div class="k">{{ t('x_rp_no_sub') }}</div><div class="v mid num">{{ counts.none }}</div></a>
+    </div>
+    <div class="sheet-ft sub">{{ t('x_rp_counts_hint') }}</div>
+  </section>
+
+  <section class="sheet">
+    <div class="sheet-hd"><h2 class="h-sec">{{ t('x_rp_sources') }}</h2></div>
+    <table class="w-full text-[13px] num">
+      <thead><tr class="label"><th></th><th class="px-3 py-2 text-end">{{ month }}</th><th class="px-4 py-2 text-end">{{ month[:4] }}</th></tr></thead>
+      <tbody>
+        {% for s in sources %}
+        <tr class="border-t border-edge2"><td class="px-4 py-2">{{ t('x_rp_' ~ s) }}</td>
+          <td class="px-3 py-2 text-end">{{ money(d.month_sources[s]) }}</td><td class="px-4 py-2 text-end">{{ money(d.year_sources[s]) }}</td></tr>
+        {% endfor %}
+        <tr class="border-t border-edge2 font-bold"><td class="px-4 py-2">{{ t('x_rp_total') }}</td>
+          <td class="px-3 py-2 text-end">{{ money(d.month_sources['in']) }}</td><td class="px-4 py-2 text-end">{{ money(d.year_sources['in']) }}</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  {{ table(t('x_rp_daily'), d.daily, total=d.daily_total, hint=t('x_rp_daily_hint')) }}
+  {{ table(t('x_rp_monthly'), d.monthly) }}
+  {{ table(t('x_rp_yearly'), d.yearly) }}
+</div>
+{% endblock %}

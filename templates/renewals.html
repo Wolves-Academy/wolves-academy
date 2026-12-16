@@ -12,11 +12,9 @@
   <div class="chips" role="tablist">
     <a href="/renewals?tab=due" class="da-tab {{ 'on' if tab == 'due' }}">{{ t('rn_tab_due') }}<span class="n num">{{ counts.due }}</span></a>
     <a href="/renewals?tab=active" class="da-tab {{ 'on' if tab == 'active' }}">{{ t('rn_tab_active') }}<span class="n num">{{ counts.active }}</span></a>
-    <a href="/renewals?tab=lapsed" class="da-tab {{ 'on' if tab == 'lapsed' }}">{{ t('rn_tab_lapsed') }}</a>
     <a href="/renewals?tab=none" class="da-tab {{ 'on' if tab == 'none' }}">{{ t('rn_tab_none') }}</a>
   </div>
-  {% if tab == 'lapsed' %}<div class="sub">{{ t('rn_lapsed_hint', n=lapse_days) }}</div>{% endif %}
-  {% if tab == 'none' %}<div class="sub">{{ t('rn_none_hint') }}</div>{% endif %}
+  {% if tab == 'none' %}<div class="sub">{{ t('rn_none_hint', n=lapse_days) }}</div>{% endif %}
 
   <section class="sheet">
     {% if total is not none %}<div class="sheet-hd"><span class="meta num">{{ t('rn_total', n=total) }}</span></div>{% endif %}
@@ -31,8 +29,9 @@
             {% if r.starts %}<span class="tag tag-acc">{{ t('rn_starts', d=dmon(r.starts, lang)) }}</span>{% endif %}
           </div>
           <div class="sub mt-1 num">
-            {% if tab == 'active' %}{{ t('rn_left_of', n=r.left, t=r.total) }} · {{ t('rn_ends', d=dmon(r.expiry, lang)) }} ({{ r.days_left }})
-            {% elif tab in ('due', 'lapsed') %}{{ t('rn_ended_ago', d=r.days_ago) }} · {{ dmon(r.expiry, lang) }}
+            {% if tab == 'active' and r.expiry is defined %}{{ t('rn_left_of', n=r.left, t=r.total) }} · {{ t('rn_ends', d=dmon(r.expiry, lang)) }} ({{ r.days_left }})
+            {% elif tab == 'active' %}{{ t('rn_frozen') }}
+            {% elif r.expiry is defined %}{{ t('rn_ended_ago', d=r.days_ago) }} · {{ dmon(r.expiry, lang) }}
             {% else %}{{ t('rn_never') }}{% endif %}
             {% if r.package %} · {{ r.package }}{% endif %}{% if r.group %} · {{ r.group }}{% endif %}
           </div>

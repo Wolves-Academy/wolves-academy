@@ -9,6 +9,7 @@ import io
 import json
 import os
 import re
+import sys
 import subprocess
 import threading
 import time
@@ -402,6 +403,19 @@ def player_sub_info(con, player, settings=None):
             "needs_renewal": not upcoming and (prog["left"] <= 2 or prog["days_left"] <= 5)}
 
 
+def _standing(con):
+    import feat_renewals                    # one rule for "active": running package or frozen
+    return feat_renewals.standing(con, sys.modules[__name__])
+
+
+def _live_by_group(con, live):
+    out = {}
+    for r in con.execute("SELECT id, group_id FROM players").fetchall():
+        if r["id"] in live:
+            out[r["group_id"]] = out.get(r["group_id"], 0) + 1
+    return out
+
+
 # ---------------- pages ----------------
 
 @app.route("/")
@@ -421,9 +435,11 @@ def dashboard():
     st = db.get_settings()
     month = date.today().strftime("%Y-%m")
     today = date.today().isoformat()
+    live = _standing(con)["live"]
+    recent = (date.today() - timedelta(days=90)).isoformat()
 
     kpis = {
-        "active_players": con.execute("SELECT COUNT(*) c FROM players WHERE status='active'").fetchone()["c"],
+        "active_players": len(live),
         "present_today": con.execute(
             "SELECT COUNT(*) c FROM attendance WHERE session_date=? AND status='present'", (today,)).fetchone()["c"],
         "revenue_month": con.execute(
@@ -439,6 +455,8 @@ def dashboard():
         "WHERE p.status='active' ORDER BY p.full_name").fetchall()
     for p in players:
         info = player_sub_info(con, p, st)
+        if not info["active"] and (info["sub"] or {}).get("expiry_date", "") < recent:
+            continue                        # gone 3 months: the renewals "No subscription" list has them
         if info["needs_renewal"]:
             left = info["left"] if info["active"] else 0
             msg = render_template_msg(st["template_renewal"], p["full_name"], left, st["monthly_price"])
@@ -475,9 +493,9 @@ def dashboard():
         "SELECT substr(date,1,7) m, SUM(amount) s FROM payments GROUP BY m ORDER BY m DESC LIMIT 6").fetchall()
     rev_chart = [{"d": r["m"], "v": r["s"]} for r in reversed(rev_rows)]
     grp_rows = con.execute(
-        "SELECT g.name_ar n, COUNT(p.id) c FROM groups g LEFT JOIN players p "
-        "ON p.group_id=g.id AND p.status='active' GROUP BY g.id").fetchall()
-    grp_chart = [{"d": r["n"], "v": r["c"]} for r in grp_rows]
+        "SELECT id, name_ar n FROM groups").fetchall()
+    in_group = _live_by_group(con, live)
+    grp_chart = [{"d": r["n"], "v": in_group.get(r["id"], 0)} for r in grp_rows]
 
     # birthdays this month
     mm = date.today().strftime("%m")
@@ -517,6 +535,7 @@ def players_page():
     pkg = status if status in ("withpkg", "nopkg", "noprice") else ""   # package filters
     if pkg:
         status = "active"
+    standing_filter = not pkg and status in ("active", "inactive")   # by subscription, not the stored flag
     limit = max(60, min(5000, request.args.get("limit", type=int) or 60))   # long lists load 60 at a time
     school = request.args.get("school")            # None = any, "" = no school set
     if school == "__all":
@@ -539,12 +558,15 @@ def players_page():
     if gender:
         sql += " AND p.gender=?"
         args.append(gender)
-    if status:
+    if status and not standing_filter:
         sql += " AND p.status=?"
         args.append(status)
     sql += {"name": " ORDER BY p.full_name", "school": " ORDER BY COALESCE(NULLIF(p.school,''),'~'), p.full_name",
             "group": " ORDER BY g.id, p.full_name", "age": " ORDER BY p.birth_date DESC, p.full_name"}[sort]
     rows = con.execute(sql, args).fetchall()
+    live = _standing(con)["live"]
+    if standing_filter:
+        rows = [r for r in rows if (r["id"] in live) == (status == "active") and r["status"] != "pending"]
 
     st = db.get_settings()
     players = []
@@ -566,6 +588,9 @@ def players_page():
         "SELECT group_id, COUNT(*) c FROM players WHERE status IN ('active','frozen','pending') GROUP BY group_id")}
     status_counts = {r["status"]: r["c"] for r in con.execute(
         "SELECT status, COUNT(*) c FROM players GROUP BY status")}
+    everyone = sum(status_counts.values())
+    status_counts["inactive"] = everyone - status_counts.get("pending", 0) - len(live)
+    status_counts["active"] = len(live)
     # schools with player counts, for the school filter / sorting
     schools = con.execute("SELECT COALESCE(school,'') s, COUNT(*) c FROM players WHERE status IN ('active','frozen','pending') "
                           "GROUP BY COALESCE(school,'') ORDER BY c DESC, s").fetchall()
@@ -1740,8 +1765,10 @@ def analytics_page():
     month = today.strftime("%Y-%m")
     prev_month = (today.replace(day=1) - timedelta(days=1)).strftime("%Y-%m")
 
-    total_players = con.execute("SELECT COUNT(*) c FROM players WHERE status IN ('active','frozen')").fetchone()["c"]
-    active = con.execute("SELECT COUNT(*) c FROM players WHERE status='active'").fetchone()["c"]
+    live = _standing(con)["live"]
+    total_players = con.execute("SELECT COUNT(*) c FROM players WHERE status!='pending'").fetchone()["c"]
+    active = len(live)
+    in_group = _live_by_group(con, live)
     rate = db.month_attendance_rate(con, month)
     prev_rate = db.month_attendance_rate(con, prev_month)
     rev = con.execute("SELECT COALESCE(SUM(amount),0) s FROM payments WHERE date LIKE ?", (month + "%",)).fetchone()["s"]
@@ -1763,8 +1790,7 @@ def analytics_page():
         gr = con.execute(
             "SELECT SUM(status='present') p, SUM(status='absent') a FROM attendance WHERE group_id=?",
             (g["gid"],)).fetchone()
-        cnt = con.execute("SELECT COUNT(*) c FROM players WHERE group_id=? AND status='active'",
-                          (g["gid"],)).fetchone()["c"]
+        cnt = in_group.get(g["gid"], 0)
         att = round(gr["p"]*100/(gr["p"]+gr["a"])) if (gr["p"] and (gr["p"]+gr["a"])) else 0
         grp_chart.append({"d": g["n"], "players": cnt, "rate": att})
 
@@ -1776,7 +1802,9 @@ def analytics_page():
 
     # at-risk: active players whose attendance rate < 50% (min 3 sessions)
     at_risk = []
-    for p in con.execute("SELECT * FROM players WHERE status='active'").fetchall():
+    for p in con.execute("SELECT * FROM players").fetchall():
+        if p["id"] not in live:
+            continue
         s = db.attendance_rate(con, p["id"])
         if s["rate"] is not None and s["total"] >= 3 and s["rate"] < 50:
             at_risk.append({"id": p["id"], "name": p["full_name"], "rate": s["rate"]})
@@ -2412,7 +2440,7 @@ def events_delete(eid):
 @require_role("admin")
 def export_all():
     con = db.get_db()
-    data = excel_io.export_all(con)
+    data = excel_io.export_all(con, len(_standing(con)["live"]))
     con.close()
     return send_file(io.BytesIO(data), as_attachment=True,
                      download_name=f"wolves-academy-{date.today().isoformat()}.xlsx",
@@ -2508,7 +2536,7 @@ def start_tunnel():
     threading.Thread(target=run, daemon=True).start()
 
 
-def _startup_error(e):
+def _startup_error(e, retry=True):
     """Readable reason on the page instead of a bare 500 (credentials hidden)."""
     if db._pg_url():
         try:  # the pool only says "timeout"; one direct attempt gives the real reason
@@ -2529,7 +2557,7 @@ def _startup_error(e):
         # self-heal: a paused/restarting database comes back without a redeploy
         if not state["down"]:
             return None
-        if time.monotonic() - state["last_try"] > 10:
+        if retry and time.monotonic() - state["last_try"] > 10:
             state["last_try"] = time.monotonic()
             try:
                 db.init_db()
@@ -2624,7 +2652,7 @@ def intake_add():
 
 # feature modules (each owns its routes, tables, strings and tests): see docs/PLAN_TWO_ACADEMIES.md
 FEATURES = ["feat_packages", "feat_renewals", "feat_cliq", "feat_wolves_ops", "feat_coach_portal",
-            "feat_whatsapp"]
+            "feat_whatsapp", "feat_reports"]
 for _name in FEATURES:
     try:
         __import__(_name).register(app)
@@ -2644,8 +2672,9 @@ def _init_academy(slug):
 
 
 _WOLVES_DOWN = []
+_PREVIEW_BLOCKED = os.environ.get("VERCEL_ENV") == "preview" and not os.environ.get("WSA_PREVIEW_DB_OK")
 try:
-    if os.environ.get("VERCEL_ENV") == "preview" and not os.environ.get("WSA_PREVIEW_DB_OK"):
+    if _PREVIEW_BLOCKED:
         # a preview deploy must never migrate the production database by accident
         raise RuntimeError("Preview deployments need their own database: set DATABASE_URL for the Preview "
                            "environment only, then set WSA_PREVIEW_DB_OK=1 there.")
@@ -2658,7 +2687,7 @@ try:
         if copied:
             print("[migrate] copied:", copied)
 except Exception as e:  # noqa: BLE001 - surfaced on every page until fixed
-    _startup_error(e)
+    _startup_error(e, retry=not _PREVIEW_BLOCKED)
 
 if __name__ == "__main__":
     db.backup_db()

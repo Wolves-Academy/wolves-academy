@@ -34,7 +34,7 @@ def _sheet(wb, title, headers, rows, rtl=True):
     return ws
 
 
-def export_all(con):
+def export_all(con, active_count=None):
     """Return xlsx bytes with Players / Subscriptions / Payments / Attendance / Summary sheets."""
     wb = Workbook()
     wb.remove(wb.active)
@@ -106,8 +106,7 @@ def export_all(con):
     except Exception:
         other_exp = 0
     kpis = [
-        ("اللاعبين الفعالين / Active players",
-         con.execute("SELECT COUNT(*) c FROM players WHERE status='active'").fetchone()["c"]),
+        ("اللاعبين الفعالين / Active players", active_count),
         ("إيراد هذا الشهر / Revenue this month (JD)", revenue),
         ("مصاريف هذا الشهر / Expenses this month (JD)", other_exp),
         ("اشتراكات فعالة / Active subscriptions",

@@ -46,9 +46,16 @@ def _reply(text, rows=None, kind="text"):
     return {"kind": kind, "text": text, "rows": rows or []}
 
 
+def _live(con):
+    """Active players: a running package or frozen (same rule as the screens)."""
+    import sys
+    import feat_renewals
+    return feat_renewals.standing(con, sys.modules[feat_renewals.HOST])["live"]
+
+
 def _active_players(con):
-    return con.execute(
-        "SELECT * FROM players WHERE status='active' ORDER BY full_name").fetchall()
+    live = _live(con)
+    return [p for p in con.execute("SELECT * FROM players ORDER BY full_name").fetchall() if p["id"] in live]
 
 
 def _row(p, sub):
@@ -153,7 +160,7 @@ def ask(con, raw, lang="en"):
     # active count
     if _has(t, "how many", "count", "number", "كم", "قديش", "عدد") \
             and _has(t, "player", "active", "لاعب", "فعال", "لاعبين"):
-        n = con.execute("SELECT COUNT(*) c FROM players WHERE status='active'").fetchone()["c"]
+        n = len(_live(con))
         return _reply((f"عدد اللاعبين الفعالين: {n}." if ar else f"Active players: {n}."))
 
     # unpaid

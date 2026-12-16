@@ -57,7 +57,8 @@
 
   <div class="flex items-end gap-3 flex-wrap">
     <h1 class="h-page">{{ t('finance_title') }}</h1>
-    <form method="get" class="ms-auto">
+    <a href="/reports?month={{ month }}" class="btn btn-line btn-sm ms-auto">{{ icon('file','w-4 h-4') }}{{ t('x_rp_nav') }}</a>
+    <form method="get">
       <select name="month" onchange="this.form.submit()" class="inp inp-sm num !w-auto" aria-label="{{ t('m_month') }}">
         {% for m in months %}<option value="{{ m }}" {% if m==month %}selected{% endif %}>{{ m }}</option>{% endfor %}
       </select>

@@ -26,7 +26,7 @@ def _seed(academy):
             ids[key] = new_player(con, name, gid=None, **kw)
         _pkg(con, ids["active"], -3)                    # 12 daily sessions: 9 days left
         _pkg(con, ids["due"], -40)                      # ended 29 days ago
-        _pkg(con, ids["edge"], -80)                     # ended 69 days ago: lapsed, not due
+        _pkg(con, ids["edge"], -110)                    # ended 99 days ago: no subscription
         _pkg(con, ids["lapsed"], -130)
         _pkg(con, ids["left"], -130)
         _pkg(con, ids["pending"], -3)
@@ -49,7 +49,7 @@ def gate_lists():
     ids = _seed("amman")
     am = login("amman")
     due, act = _tab(am, "due"), _tab(am, "active")
-    lap, none = _tab(am, "lapsed"), _tab(am, "none")
+    lap = none = _tab(am, "none")
     for key, where in (("due", due), ("active", act), ("both", act), ("future", act), ("frozen", act),
                        ("lapsed", lap), ("edge", lap), ("none", none), ("left", none)):
         n = {"due": "Due Kid", "active": "Act Kid", "both": "Both Kid", "future": "Future Kid", "frozen": "Frozen Kid",
@@ -59,7 +59,7 @@ def gate_lists():
     for n in ("Old Kid", "Edge Kid", "Nopkg Kid", "Left Kid", "Pend Kid"):
         check(n not in due and n not in act, f"{n} hidden from due/active")
     check("Pend Kid" not in lap and "Pend Kid" not in none, "pending players are nowhere")
-    check("Left Kid" not in lap, "left player is not lapsed")
+    check("Due Kid" not in none, "recently ended is not in no-subscription")
     check("Due Kid" not in act and "Act Kid" not in due, "buckets do not overlap")
     check("Future Kid" in act and "Starts" in act, "future package is active and says when it starts")
     # the Players page still lists everybody
@@ -121,7 +121,7 @@ def gate_nowrite():
         before = con.execute("SELECT group_concat(id||sessions_used||status||expiry_date) g FROM subscriptions").fetchone()["g"]
         con.close()
     with _Trace() as tr:
-        for tab in ("due", "active", "lapsed", "none"):
+        for tab in ("due", "active", "none"):
             _tab(am, tab)
     writes = [s for s in tr.sql if s.lstrip().split(" ")[0].upper() in ("INSERT", "UPDATE", "DELETE", "REPLACE")]
     check(not writes, "GET /renewals wrote: " + str(writes[:3]))
@@ -175,7 +175,7 @@ def gate_perf():
     check(best < 1.5, f"/renewals took {best:.2f}s at 2800 players x 6 packages")
     # the old ones really are out of the way
     check(body.count("Perf Kid") < 1500, "old players hidden")
-    for tab in ("lapsed", "none"):
+    for tab in ("none",):
         t0 = time.perf_counter(); _tab(am, tab); dt = time.perf_counter() - t0
         check(dt < 1.5, f"{tab} tab took {dt:.2f}s")
     return "GATE_RENEWALS_PERF_OK"
