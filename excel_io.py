@@ -2,6 +2,7 @@
 """Excel export/import for Wolves Sports Academy Manager (openpyxl, Arabic-safe)."""
 import csv
 import io
+import json
 import os
 import re
 from datetime import date, datetime, timedelta
@@ -155,6 +156,7 @@ def players_template():
 
 _MONTHS = {m: i for i, m in enumerate(("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"), 1)}
 _EXACT = {"/": "gender", "in/out": "status", "status": "status", "الحالة": "status"}
+MAX_ROWS = 5000
 _OUT = ("out", "left", "خارج", "مغادر", "منسحب")
 _IN = ("", "in", "active", "داخل", "مستمر")
 
@@ -166,18 +168,30 @@ def _clean(s):
 def _field_for(header):
     """Which player field a header cell means (English or Arabic), or None."""
     h = _clean(header).lower()
-    if h in _EXACT:
-        return _EXACT[h]
-    phone = any(k in h for k in ("phone", "mobile", "هاتف", "موبايل", "رقم"))
-    if any(k in h for k in ("mother", "الأم", "الام", "parent 2")):
-        return "parent2_phone" if phone else "parent2_name"
-    if any(k in h for k in ("father", "guardian", "parent", "family", "الأب", "الاب", "ولي", "عائل")):
+    if h.replace(" ", "") in _EXACT:
+        return _EXACT[h.replace(" ", "")]
+    kw = lambda *ks: any(k in h for k in ks)
+    if kw("nationality", "الجنسية"):
+        return None
+    phone = kw("phone", "mobile", "هاتف", "موبايل", "رقم")
+    if kw("ولي", "father", "guardian", "parent", "الأب", "الاب") and not kw("parent 2"):
         return "guardian_phone" if phone else "guardian_name"
-    for field, keys in (("school", ("school", "مدرس")), ("birth", ("birth", "dob", "brdy", "bday", "ميلاد")),
-                        ("age", ("age", "العمر")), ("gender", ("gender", "sex", "الجنس")),
-                        ("group", ("group", "مجموع")), ("notes", ("note", "ملاحظ"))):
-        if any(k in h for k in keys):
-            return field
+    if kw("mother", "الأم", "الام", "parent 2"):
+        return "parent2_phone" if phone else "parent2_name"
+    if phone and kw("family", "عائل"):          # "Family Phone#"; a bare "Family Name" is a surname
+        return "guardian_phone"
+    if kw("school", "مدرس"):
+        return "school"
+    if kw("birth", "dob", "brdy", "bday", "ميلاد"):
+        return "birth"
+    if re.search(r"\bage\b", h) or "العمر" in h:
+        return "age"
+    if kw("gender", "sex", "الجنس"):
+        return "gender"
+    if kw("group", "مجموع"):
+        return "group"
+    if kw("note", "ملاحظ"):
+        return "notes"
     if phone:
         return "phone"
     if "name" in h or "اسم" in h:
@@ -185,14 +199,20 @@ def _field_for(header):
     return None
 
 
+_NAME_LABELS = ("name", "full name", "player name", "player", "الاسم", "اسم", "الاسم الكامل", "اسم اللاعب")
+
+
 def _header_map(row):
-    """{field: column} when the row is a header row (has a name column), else None."""
+    """{field: column} when the row is a header row, else None. It needs a name column plus a second
+    recognised column (or a column that is just "Name"), so a title row or a list of names is not one."""
     cols = {}
     for i, cell in enumerate(row):
         f = _field_for(cell)
         if f and f not in cols:
             cols[f] = i
-    return cols if "name" in cols else None
+    if "name" not in cols:
+        return None
+    return cols if len(cols) >= 2 or _clean(row[cols["name"]]).lower() in _NAME_LABELS else None
 
 
 def _phone(v):
@@ -268,6 +288,8 @@ def _read_rows(file_storage, filename, meta):
         ws = wb.active
         meta["sheet"] = ws.title
         meta["other_sheets"] = [s for s in wb.sheetnames if s != ws.title]
+        if (ws.max_row or 0) > MAX_ROWS + 10:
+            raise ValueError(f"more than {MAX_ROWS} rows: split the file")
         raw = [[_norm_cell(c) for c in r] for r in ws.iter_rows(values_only=True)]
     else:
         text = stream.read()
@@ -276,8 +298,11 @@ def _read_rows(file_storage, filename, meta):
         if filename.endswith(".txt"):
             raw = [[ln.strip()] for ln in text.splitlines()]
         else:
-            raw = [[c.strip() for c in r] for r in csv.reader(
-                io.StringIO(text), delimiter="\t" if filename.endswith(".tsv") else ",")]
+            first = text.lstrip().split("\n", 1)[0]
+            delim = "\t" if filename.endswith(".tsv") else (";" if ";" in first and "," not in first else ",")
+            raw = [[c.strip() for c in r] for r in csv.reader(io.StringIO(text), delimiter=delim)]
+    if len(raw) > MAX_ROWS + 10:
+        raise ValueError(f"more than {MAX_ROWS} rows: split the file")
     return [(n, r) for n, r in enumerate(raw, start=1) if any(c.strip() for c in r)]
 
 
@@ -302,18 +327,19 @@ def plan_players(con, file_storage, filename=None, guess=None):
     meta = {"sheet": "", "other_sheets": []}
     rows = _read_rows(file_storage, filename, meta)
     cols, header, extras = None, None, []
-    for i, (_, r) in enumerate(rows[:6]):
-        cols = _header_map(r)
-        if cols:
-            header, rows = r, rows[i + 1:]
-            break
-    if not cols:
+    cands = [(len(m), -i, i, m) for i, (_, r) in enumerate(rows[:6]) for m in [_header_map(r)] if m]
+    if cands:
+        _, _, i, cols = max(cands)    # the row that maps the most columns (not a title row above it)
+        header, rows = rows[i][1], rows[i + 1:]
+    else:
         cols = {f: n for n, f in enumerate(DEFAULT_COLS)}
     if header:
         extras = [(i, _clean(c)) for i, c in enumerate(header) if _clean(c) and i not in cols.values()]
     colmap = [(_clean(header[i]), f) for f, i in cols.items()] if header else []
     gmap = _academy_groups(con)
-    names = {norm_name(r["full_name"]) for r in con.execute("SELECT full_name FROM players WHERE status!='left'").fetchall()}
+    names, left_names = set(), set()   # a rejoining player may match a left one; two OUT rows may not match
+    for r in con.execute("SELECT full_name, status FROM players").fetchall():
+        (left_names if r["status"] == "left" else names).add(norm_name(r["full_name"]))
     plan = {"sheet": meta["sheet"], "other_sheets": meta["other_sheets"], "colmap": colmap,
             "extras": [lbl for _, lbl in extras], "rows": [], "skipped": [], "warnings": [],
             "new_groups": {}, "n_nogroup": 0, "n_nogender": 0}
@@ -326,8 +352,14 @@ def plan_players(con, file_storage, filename=None, guess=None):
         if not name:
             warn(n, "", "no name, row skipped")
             continue
+        hdr_name = _clean(header[cols["name"]]).lower() if header else ""
+        if not re.search(r"[^\W\d_]", name) or name.lower() in (hdr_name, "total", "totals", "المجموع"):
+            warn(n, name, "not a player name, row skipped")
+            continue
+        st = _clean(g("status")).lower()
+        status = "left" if st in _OUT else "active"
         key = norm_name(name)
-        if key in names:
+        if key in names or (status == "left" and key in left_names):
             plan["skipped"].append((n, name))
             continue
         raw_birth = g("birth")
@@ -344,8 +376,6 @@ def plan_players(con, file_storage, filename=None, guess=None):
             gender = "M"
             if not gd.startswith("M") and "ذكر" not in gd:
                 plan["n_nogender"] += 1
-        st = _clean(g("status")).lower()
-        status = "left" if st in _OUT else "active"
         if st not in _OUT and st not in _IN:
             warn(n, name, f"IN/OUT '{g('status')}' not understood, saved as active")
         phones = {f: _phone(g(f)) for f in ("phone", "guardian_phone", "parent2_phone")}
@@ -373,15 +403,15 @@ def plan_players(con, file_storage, filename=None, guess=None):
             "guardian_phone": phones["guardian_phone"], "parent2_name": g("parent2_name"),
             "parent2_phone": phones["parent2_phone"], "group_id": group_id, "group_new": group_new,
             "notes": notes, "status": status, "group_label": gname})
-        if status != "left":
-            names.add(key)
+        (left_names if status == "left" else names).add(key)
     return plan
 
 
 def commit_players(con, plan):
     """Save a plan: its new groups, then its players, all or nothing. -> (players, groups created)."""
-    try:
-        made = {}
+    from database import atomic
+    made = {}
+    with atomic(con):
         for gk, gname in plan["new_groups"].items():
             made[gk] = con.execute("INSERT INTO groups (name_ar,name_en) VALUES (?,?)", (gname, gname)).lastrowid
         for r in plan["rows"]:
@@ -392,10 +422,6 @@ def commit_players(con, plan):
                 (r["name"], r["first"], r["middle"], r["last"], r["birth"], r["gender"], r["school"], r["phone"],
                  r["guardian_name"], r["guardian_phone"], r["parent2_name"], r["parent2_phone"],
                  r["group_id"] or made.get(r["group_new"]), date.today().isoformat(), r["notes"], r["status"]))
-        con.commit()
-    except Exception:
-        con.rollback()
-        raise
     return len(plan["rows"]), len(made)
 
 
@@ -420,20 +446,27 @@ def _group_field(header):
     return None
 
 
+_GROUP_LABELS = ("name", "group", "group name", "groups", "الاسم", "اسم", "المجموعة", "اسم المجموعة", "المجموعات")
+_WA_LINK = re.compile(r"^https://(chat\.whatsapp\.com|wa\.me)/[\w/?=&.-]+$")
+
+
 def plan_groups(con, file_storage, filename=None):
     """Read a groups file: name required, everything else optional, existing names skipped."""
+    from database import parse_days_text, slots_label
     meta = {"sheet": "", "other_sheets": []}
     rows = _read_rows(file_storage, filename, meta)
-    cols = {}
+    cands = []
     for i, (_, r) in enumerate(rows[:6]):
+        m = {}
         for j, c in enumerate(r):
             f = _group_field(c)
-            if f and f not in cols:
-                cols[f] = j
-        if "name" in cols:
-            header, rows = r, rows[i + 1:]
-            break
-        cols = {}
+            if f and f not in m:
+                m[f] = j
+        if "name" in m and (len(m) >= 2 or _clean(r[m["name"]]).lower() in _GROUP_LABELS):
+            cands.append((len(m), -i, i, m))
+    if cands:
+        _, _, i, cols = max(cands)
+        header, rows = rows[i][1], rows[i + 1:]
     else:
         header, cols = None, {"name": 0}   # a plain list of names
     existing = _academy_groups(con)
@@ -459,21 +492,27 @@ def plan_groups(con, file_storage, filename=None):
         gd = g("gender").upper()
         gender = "F" if gd.startswith("F") or "إناث" in gd or "بنات" in gd else \
                  "M" if gd.startswith("M") or "ذكور" in gd or "أولاد" in gd else "mixed"
+        link = g("link")
+        if link and not _WA_LINK.match(link):
+            plan["warnings"].append((n, name, "link is not an https WhatsApp link, left blank"))
+            link = ""
+        slots = parse_days_text(g("days"), g("time")[:20])
+        if g("days") and not slots:
+            plan["warnings"].append((n, name, f"days '{g('days')}' not understood, group follows the academy days"))
         plan["rows"].append({"n": n, "name": name, "min_age": ages[0], "max_age": ages[1], "gender": gender,
-                             "days": g("days") or "Sun/Tue/Thu", "time": g("time"), "link": g("link")})
+                             "days": "/".join(s["day"][:3] for s in slots), "time": slots_label(slots) if slots else g("time"),
+                             "link": link[:300], "slots": json.dumps(slots)})
     return plan
 
 
 def commit_groups(con, plan):
-    try:
+    from database import atomic
+    with atomic(con):
         for r in plan["rows"]:
-            con.execute("INSERT INTO groups (name_ar,name_en,min_age,max_age,gender,schedule_days,time_slot,wa_link) "
-                        "VALUES (?,?,?,?,?,?,?,?)",
-                        (r["name"], r["name"], r["min_age"], r["max_age"], r["gender"], r["days"], r["time"], r["link"]))
-        con.commit()
-    except Exception:
-        con.rollback()
-        raise
+            con.execute("INSERT INTO groups (name_ar,name_en,min_age,max_age,gender,schedule_days,time_slot,wa_link,slots) "
+                        "VALUES (?,?,?,?,?,?,?,?,?)",
+                        (r["name"], r["name"], r["min_age"], r["max_age"], r["gender"], r["days"], r["time"],
+                         r["link"], r["slots"]))
     return len(plan["rows"])
 
 

@@ -87,14 +87,14 @@ def _run(academy):
         check(bad and not bad["birth_date"] and bad["phone"] == "12345", f"{academy}: unreadable date left blank, phone kept")
         check(_count(con, "players") == before[0] + 5, f"{academy}: 5 players added")
         con.close()
-    # importing the same file again adds nobody (names exist), only the left kid is not a duplicate
+    # importing the same file again adds nobody
     r = post(c, "/import/players", {"file": (io.BytesIO(data), "players.xlsx")}, content_type="multipart/form-data")
     page = r.get_data(as_text=True)
     blob = re.search(r'name="blob" value="([^"]+)"', page).group(1)
     post(c, "/import/players", {"blob": blob, "fname": "p.xlsx", "academy": academy, "confirm": "1"})
     with db.use_academy(academy):
         con = db.get_db()
-        check(_count(con, "players") == before[0] + 5 + 1, f"{academy}: re-import is idempotent except the left row")
+        check(_count(con, "players") == before[0] + 5, f"{academy}: re-import adds nobody, OUT rows included")
         con.close()
 
 
@@ -121,7 +121,7 @@ def gate_groups():
             con = db.get_db()
             g7 = con.execute("SELECT * FROM groups WHERE name_en='G7'").fetchall()
             check(len(g7) == 1 and g7[0]["min_age"] == 8 and g7[0]["max_age"] == 10 and g7[0]["gender"] == "F"
-                  and g7[0]["schedule_days"] == "Sun/Tue" and g7[0]["time_slot"] == "5:00-6:00", f"{academy}: group fields")
+                  and g7[0]["schedule_days"] == "Sun/Tue" and g7[0]["time_slot"] == "Sun/Tue 5:00-6:00", f"{academy}: group fields")
             check(con.execute("SELECT 1 FROM groups WHERE name_ar='مجموعة س'").fetchone(), f"{academy}: name-only row added")
             con.close()
     return "GATE_IMPORT_GROUPS_OK"
@@ -138,5 +138,75 @@ def gate_dates():
     return "GATE_IMPORT_DATES_OK"
 
 
+def _csv(text):
+    return io.BytesIO(text.encode("utf-8"))
+
+
+def gate_edges():
+    import excel_io
+    con = db.get_db()
+    plan = lambda data, name="x.csv": excel_io.plan_players(con, data, name)
+    # a title row above the header must not become the header
+    wb = Workbook()
+    ws = wb.active
+    ws.append(["Wolves Academy - Player Name List"])
+    ws.append(HEAD)
+    ws.append(ROWS[0])
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    p = plan(buf, "t.xlsx")
+    check(len(p["rows"]) == 1 and p["rows"][0]["name"] == "Sara Osama Jihad Dweik" and p["rows"][0]["gender"] == "F",
+          "title row above the header is ignored")
+    # headerless list keeps its first row, even when it contains the word name
+    p = plan(_csv("اسماء خالد\nSami Ali\n"), "n.txt")
+    check([r["name"] for r in p["rows"]] == ["اسماء خالد", "Sami Ali"], "headerless list keeps every row")
+    # semicolon CSV
+    p = plan(_csv("Name;Gender;Birth date\nRana Odeh;F;16/01/2012\n"))
+    check(p["rows"] and p["rows"][0]["name"] == "Rana Odeh" and p["rows"][0]["gender"] == "F", "semicolon csv")
+    # generic headers must not collide
+    p = plan(_csv("Name,Package,Family Name\nSami,12,Haddad\n"))
+    r = p["rows"][0]
+    check(not r["birth"] and "Package: 12" in r["notes"], "'Package' is not age")
+    p = plan(_csv("Family Name,Given name\nHaddad,Sami\n"))
+    check(p["rows"] and p["rows"][0]["guardian_name"] == "", "'Family Name' is not the father")
+    # junk rows, repeated header, OUT with spaces, OUT duplicates inside the file and on re-import
+    p = plan(_csv("Player Name,IN / OUT\nOmar Out,OUT\nOmar Out,OUT\nTotal,\n650,\nPlayer Name,\nIn Kid,IN\n"))
+    names = [(r["name"], r["status"]) for r in p["rows"]]
+    check(names == [("Omar Out", "left"), ("In Kid", "active")], f"junk and duplicates dropped: {names}")
+    check(len(p["skipped"]) == 1, "second OUT row skipped")
+    excel_io.commit_players(con, p)
+    p2 = plan(_csv("Player Name,IN/OUT\nOmar Out,OUT\nIn Kid,IN\n"))
+    check(not p2["rows"] and len(p2["skipped"]) == 2, "re-import adds nobody, left or not")
+    # all-or-nothing: a bad row after a new group rolls the group back too
+    before = (_count(con, "players"), _count(con, "groups"))
+    p = plan(_csv("Player Name,group\nA Kid,Brand New Grp\nB Kid,Brand New Grp\n"))
+    p["rows"][1]["name"] = None   # NOT NULL violation on the second insert
+    try:
+        excel_io.commit_players(con, p)
+        check(False, "bad row should raise")
+    except Exception:
+        pass
+    check((_count(con, "players"), _count(con, "groups")) == before, "failed import leaves no group and no player")
+    # groups: days+time become real slots, a javascript: link is dropped
+    gp = excel_io.plan_groups(con, _csv("Group,Days,Time,Link\nG9,Sunday and Tuesday,5:00,javascript:alert(1)\nG10,,,https://chat.whatsapp.com/AbC123\n"), "g.csv")
+    r9, r10 = gp["rows"]
+    check(r9["link"] == "" and any("link" in w[2] for w in gp["warnings"]), "javascript link dropped with a warning")
+    check(r9["days"] == "Sun/Tue" and '"Sunday"' in r9["slots"] and r9["time"] == "Sun/Tue 5:00", f"group slots: {r9}")
+    check(r10["link"].startswith("https://chat.whatsapp.com/") and r10["slots"] == "[]", "valid link kept, no days = academy days")
+    # a real-size file confirms: preview + confirm both fit the form limit
+    c = login("wolves")
+    big = _sheet([[i, f"Kid Number {i} Family", None, "x" * 200, "G3", "IN", "JOR", "M", "25-Apr-13", 13, None, 796900000 + i, 797400000 + i, "@" + "y" * 80, "School " + "z" * 60] for i in range(1, 2501)])
+    r = post(c, "/import/players", {"file": (io.BytesIO(big), "big.xlsx")}, content_type="multipart/form-data")
+    page = r.get_data(as_text=True)
+    m = re.search(r'name="blob" value="([^"]+)"', page)
+    check(m is not None, f"big preview shown ({len(big)} bytes)")
+    if m:
+        r = post(c, "/import/players", {"blob": m.group(1), "fname": "big.xlsx", "academy": "wolves", "confirm": "1"})
+        check(r.status_code == 200 and "Imported 2500" in r.get_data(as_text=True), f"big confirm ok: {r.status_code}")
+    con.close()
+    return "GATE_IMPORT_EDGES_OK"
+
+
 if __name__ == "__main__":
-    main({"players": gate_players, "groups": gate_groups, "dates": gate_dates})
+    main({"players": gate_players, "groups": gate_groups, "dates": gate_dates, "edges": gate_edges})

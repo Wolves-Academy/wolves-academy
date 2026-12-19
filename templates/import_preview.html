@@ -2,6 +2,7 @@
 {% from "_icons.html" import icon %}
 {% block title %}{{ t('imp_preview') }}{% endblock %}
 {% block content %}
+<style>.imp-ft{position:sticky;bottom:calc(72px + env(safe-area-inset-bottom));z-index:5}@media (min-width:1024px){.imp-ft{bottom:0}}</style>
 {% set pl = kind == 'players' %}
 <section class="sheet max-w-[720px] mx-auto mt-6 fade-in">
   <div class="sheet-hd"><span class="text-accent">{{ icon('upload','w-4 h-4') }}</span>
@@ -13,7 +14,7 @@
 
     <div class="grid grid-cols-2 gap-x-6 gap-y-1 num">
       {% if pl %}
-      <span>{{ t('imp_n_players') }}</span><b>{{ plan.rows|length - left }}</b>
+      <span>{{ t('imp_n_players') }}</span><b>{{ plan.rows|length }}</b>
       {% if left %}<span>{{ t('imp_n_left') }}</span><b>{{ left }}</b>{% endif %}
       {% if plan.new_groups %}<span>{{ t('imp_n_newgroups') }}</span><b>{{ plan.new_groups|length }}</b>{% endif %}
       {% if plan.n_nogroup %}<span>{{ t('imp_n_nogroup') }}</span><b>{{ plan.n_nogroup }}</b>{% endif %}
@@ -29,8 +30,8 @@
     {% if plan.colmap %}
     <div><div class="label mb-1">{{ t('imp_cols') }}</div>
       <div class="grid grid-cols-2 gap-x-6 gap-y-0.5 text-[13px]">
-        {% for h, f in plan.colmap %}<span dir="auto">{{ h }}</span><span class="text-dim">{{ t('imp_f_' ~ f) }}</span>{% endfor %}
-        {% for h in plan.extras %}<span dir="auto">{{ h }}</span><span class="text-dim">{{ t('imp_f_extra', h=h) }}</span>{% endfor %}
+        {% for h, f in plan.colmap %}<span>{{ h }}</span><span class="text-dim">{{ t('imp_f_' ~ f) }}</span>{% endfor %}
+        {% for h in plan.extras %}<span>{{ h }}</span><span class="text-dim">{{ t('imp_f_extra', h=h) }}</span>{% endfor %}
       </div></div>
     {% endif %}
 
@@ -62,11 +63,11 @@
       {% if plan.warnings|length > 30 %}<div class="sub">... +{{ plan.warnings|length - 30 }}</div>{% endif %}</div>
     {% endif %}
   </div>
-  <form method="post" action="/import/{{ kind }}" class="sheet-ft flex gap-2">
-    <input type="hidden" name="blob" value="{{ blob }}"><input type="hidden" name="fname" value="{{ fname }}">
+</section>
+  <form method="post" action="/import/{{ kind }}" class="sheet max-w-[720px] mx-auto mt-3 imp-ft">
+    <div class="sheet-ft flex gap-2" style="border-top:0"><input type="hidden" name="blob" value="{{ blob }}"><input type="hidden" name="fname" value="{{ fname }}">
     <input type="hidden" name="academy" value="{{ acad_slug }}"><input type="hidden" name="confirm" value="1">
     <a href="{{ back }}" class="btn btn-line btn-sm">{{ t('cancel') }}</a>
     <button class="btn btn-ink btn-sm ms-auto" {% if not plan.rows %}disabled{% endif %}>{{ t('imp_confirm') }}</button>
-  </form>
-</section>
+  </div></form>
 {% endblock %}

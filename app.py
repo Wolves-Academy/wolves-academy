@@ -2465,13 +2465,16 @@ def _import_flow(kind):
     if request.form.get("blob"):           # second step: the preview carries the file with it
         if request.form.get("academy") != db.current_academy():
             return done(t("imp_wrong_academy"), back)
-        raw, fname = base64.b64decode(request.form["blob"]), request.form.get("fname", "")
+        try:
+            raw, fname = base64.b64decode(request.form["blob"]), request.form.get("fname", "")
+        except ValueError:
+            return done(t("imp_failed", e="bad file data"), back)
     else:
         file = request.files.get("file")
         if not file:
             return redirect(back)
         raw, fname = file.read(), file.filename
-    if len(raw) > 2_500_000:
+    if len(raw) > 2_000_000:
         return done(t("imp_toobig"), back)
     con = db.get_db()
     try:
@@ -2481,7 +2484,7 @@ def _import_flow(kind):
         else:
             plan = excel_io.plan_groups(con, io.BytesIO(raw), fname)
         if not plan["rows"] and not plan["skipped"]:
-            return done(t("imp_empty"), back)
+            return done(t("imp_empty" if kind == "players" else "imp_empty_groups"), back)
         if request.form.get("confirm"):
             if kind == "players":
                 n, g = excel_io.commit_players(con, plan)

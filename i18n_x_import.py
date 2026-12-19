@@ -3,7 +3,8 @@
 
 EN = {
     "imp_preview": "Check before importing", "imp_into": "Importing into", "imp_sheet": "sheet",
-    "imp_other_sheets": "Only the first sheet was read. Not read: {names}",
+    "imp_other_sheets": "Only this sheet was read. Not read: {names}",
+    "imp_empty_groups": "No groups found. The file needs a column called Name or Group.",
     "imp_n_players": "Players to add", "imp_n_left": "of them marked left (OUT)",
     "imp_n_newgroups": "New groups to create", "imp_n_nogroup": "Rows with no group",
     "imp_n_nogender": "Gender blank (saved as male)", "imp_n_groups": "Groups to add",
@@ -31,7 +32,8 @@ EN = {
 
 AR = {
     "imp_preview": "راجع قبل الاستيراد", "imp_into": "الاستيراد إلى", "imp_sheet": "الورقة",
-    "imp_other_sheets": "انقرأت الورقة الأولى بس. ما انقرأ: {names}",
+    "imp_other_sheets": "انقرأت هاي الورقة بس. ما انقرأ: {names}",
+    "imp_empty_groups": "ما لقيت مجموعات. الملف لازم يكون فيه عمود اسمه Name أو Group.",
     "imp_n_players": "لاعبين رح ينضافوا", "imp_n_left": "منهم محطوطين منسحبين (OUT)",
     "imp_n_newgroups": "مجموعات جديدة رح تنعمل", "imp_n_nogroup": "صفوف بدون مجموعة",
     "imp_n_nogender": "الجنس فاضي (انحفظ ذكر)", "imp_n_groups": "مجموعات رح تنضاف",

@@ -94,7 +94,8 @@ def intake_code_ok(code):
 def init(app):
     secure = bool(os.environ.get("VERCEL"))
     app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax", SESSION_COOKIE_SECURE=secure,
-                      MAX_CONTENT_LENGTH=4 * 1024 * 1024)
+                      MAX_CONTENT_LENGTH=4 * 1024 * 1024,
+                      MAX_FORM_MEMORY_SIZE=4 * 1024 * 1024)   # the import preview carries the file in a form field
 
     @app.before_request
     def _guard():
