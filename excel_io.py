@@ -161,8 +161,12 @@ _OUT = ("out", "left", "خارج", "مغادر", "منسحب")
 _IN = ("", "in", "active", "داخل", "مستمر")
 
 
+_INVISIBLE = re.compile("[\u200b-\u200f\u202a-\u202e\ufeff]")      # marks WhatsApp/Word paste into Arabic text
+_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")   # Arabic-Indic and Persian digits
+
+
 def _clean(s):
-    return " ".join(str(s if s is not None else "").split())
+    return " ".join(_INVISIBLE.sub("", str(s if s is not None else "")).split())
 
 
 def _field_for(header):
@@ -194,12 +198,18 @@ def _field_for(header):
         return "notes"
     if phone:
         return "phone"
-    if "name" in h or "اسم" in h:
+    if "name" in h or re.search(r"(?<!\w)(ال)?اسم(?!\w)", h):
         return "name"
     return None
 
 
-_NAME_LABELS = ("name", "full name", "player name", "player", "الاسم", "اسم", "الاسم الكامل", "اسم اللاعب")
+_NAME_WORDS = {"name", "names", "player", "players", "اسم", "الاسم", "الاسماء", "الأسماء", "لاعب", "اللاعب"}
+
+
+def _is_name_label(cell):
+    """A short cell made of name words ("Name", "First Name", "Student Name", "اسم اللاعب")."""
+    words = re.split(r"\W+", _clean(cell).lower())
+    return 0 < len([w for w in words if w]) <= 3 and any(w in _NAME_WORDS for w in words)
 
 
 def _header_map(row):
@@ -212,13 +222,13 @@ def _header_map(row):
             cols[f] = i
     if "name" not in cols:
         return None
-    return cols if len(cols) >= 2 or _clean(row[cols["name"]]).lower() in _NAME_LABELS else None
+    return cols if len(cols) >= 2 or _is_name_label(row[cols["name"]]) else None
 
 
 def _phone(v):
     """Jordanian mobiles in any common form -> 07XXXXXXXX: Excel drops the leading 0
     (791234567), contact exports add the country code (+962 79 123 4567)."""
-    v = (v or "").strip()
+    v = (v or "").strip().translate(_DIGITS)
     if v.endswith(".0"):
         v = v[:-2]
     digits = re.sub(r"\D", "", v)
@@ -241,7 +251,7 @@ def _year(s):
 def _date(v):
     """YYYY-MM-DD from an ISO date, an Excel serial, D/M/YYYY (as written in Jordan), M/D/YY (the
     academy sheet's "BRDY MM/DD/YY"), or 25-Apr-13 / 25 April 2013. '' when unreadable."""
-    v = _clean(v)
+    v = _clean(v).translate(_DIGITS)
     if re.fullmatch(r"\d{5}(\.0)?", v):     # a General-formatted Excel cell holds the day number
         n = int(float(v))
         return (date(1899, 12, 30) + timedelta(days=n)).isoformat() if 10000 < n < 60000 else ""
@@ -288,22 +298,29 @@ def _read_rows(file_storage, filename, meta):
         ws = wb.active
         meta["sheet"] = ws.title
         meta["other_sheets"] = [s for s in wb.sheetnames if s != ws.title]
-        if (ws.max_row or 0) > MAX_ROWS + 10:
-            raise ValueError(f"more than {MAX_ROWS} rows: split the file")
-        raw = [[_norm_cell(c) for c in r] for r in ws.iter_rows(values_only=True)]
+        raw, real = [], 0
+        for r in ws.iter_rows(values_only=True):
+            raw.append([_norm_cell(c) for c in r])
+            real += any(raw[-1])
+            if real > MAX_ROWS + 10:
+                raise ValueError(f"more than {MAX_ROWS} rows: split the file")
     else:
         text = stream.read()
         if isinstance(text, bytes):
-            text = text.decode("utf-8-sig", errors="replace")   # Excel's CSV adds a BOM
+            try:
+                text = text.decode("utf-8-sig")                 # Excel's CSV adds a BOM
+            except UnicodeDecodeError:
+                text = text.decode("cp1256", errors="replace")  # Excel's "CSV" in Arabic Windows
         if filename.endswith(".txt"):
             raw = [[ln.strip()] for ln in text.splitlines()]
         else:
-            first = text.lstrip().split("\n", 1)[0]
-            delim = "\t" if filename.endswith(".tsv") else (";" if ";" in first and "," not in first else ",")
+            head = "\n".join(text.lstrip().split("\n")[:5])
+            delim = "\t" if filename.endswith(".tsv") else max(",;\t", key=head.count)
             raw = [[c.strip() for c in r] for r in csv.reader(io.StringIO(text), delimiter=delim)]
-    if len(raw) > MAX_ROWS + 10:
+    out = [(n, r) for n, r in enumerate(raw, start=1) if any(c.strip() for c in r)]
+    if len(out) > MAX_ROWS + 10:
         raise ValueError(f"more than {MAX_ROWS} rows: split the file")
-    return [(n, r) for n, r in enumerate(raw, start=1) if any(c.strip() for c in r)]
+    return out
 
 
 def _academy_groups(con):
@@ -326,11 +343,12 @@ def plan_players(con, file_storage, filename=None, guess=None):
     from database import norm_name
     meta = {"sheet": "", "other_sheets": []}
     rows = _read_rows(file_storage, filename, meta)
-    cols, header, extras = None, None, []
+    cols, header, extras, skipped_above = None, None, [], 0
     cands = [(len(m), -i, i, m) for i, (_, r) in enumerate(rows[:6]) for m in [_header_map(r)] if m]
     if cands:
         _, _, i, cols = max(cands)    # the row that maps the most columns (not a title row above it)
         header, rows = rows[i][1], rows[i + 1:]
+        skipped_above = i
     else:
         cols = {f: n for n, f in enumerate(DEFAULT_COLS)}
     if header:
@@ -344,6 +362,8 @@ def plan_players(con, file_storage, filename=None, guess=None):
             "extras": [lbl for _, lbl in extras], "rows": [], "skipped": [], "warnings": [],
             "new_groups": {}, "n_nogroup": 0, "n_nogender": 0}
     warn = lambda n, name, msg: plan["warnings"].append((n, name, msg))
+    if skipped_above:
+        warn(1, "", f"{skipped_above} row(s) above the header were ignored")
     for n, row in rows:
         g = lambda f: (row[cols[f]].strip() if f in cols and len(row) > cols[f] else "")
         name = _clean(g("name"))
@@ -353,7 +373,7 @@ def plan_players(con, file_storage, filename=None, guess=None):
             warn(n, "", "no name, row skipped")
             continue
         hdr_name = _clean(header[cols["name"]]).lower() if header else ""
-        if not re.search(r"[^\W\d_]", name) or name.lower() in (hdr_name, "total", "totals", "المجموع"):
+        if not re.search(r"[^\W\d_]", name) or name.lower() in (hdr_name, "المجموع") or re.match(r"(sub)?totals?\b", name.lower()):
             warn(n, name, "not a player name, row skipped")
             continue
         st = _clean(g("status")).lower()
@@ -362,12 +382,14 @@ def plan_players(con, file_storage, filename=None, guess=None):
         if key in names or (status == "left" and key in left_names):
             plan["skipped"].append((n, name))
             continue
+        if status != "left" and key in left_names:
+            warn(n, name, "matches a player who left: imported as a new player")
         raw_birth = g("birth")
         birth = _date(raw_birth)
-        age = g("age").split(".")[0]
+        age = g("age").translate(_DIGITS).split(".")[0]
         if raw_birth and not birth:
             warn(n, name, f"birth date '{raw_birth}' not understood")
-        if not birth and age.isdigit():
+        if not birth and age.isdecimal():
             birth = f"{date.today().year - int(age)}-01-01"
         gd = g("gender").upper()
         if gd.startswith("F") or any(k in gd for k in ("أنثى", "انثى", "بنت")):
@@ -485,10 +507,10 @@ def plan_groups(con, file_storage, filename=None):
         existing[name.lower()] = 0
         ages = []
         for f, dflt in (("min_age", 0), ("max_age", 99)):
-            v = g(f).split(".")[0]
-            if v and not v.isdigit():
+            v = g(f).translate(_DIGITS).split(".")[0]
+            if v and not v.isdecimal():
                 plan["warnings"].append((n, name, f"age '{g(f)}' not understood, using {dflt}"))
-            ages.append(int(v) if v.isdigit() else dflt)
+            ages.append(int(v) if v.isdecimal() else dflt)
         gd = g("gender").upper()
         gender = "F" if gd.startswith("F") or "إناث" in gd or "بنات" in gd else \
                  "M" if gd.startswith("M") or "ذكور" in gd or "أولاد" in gd else "mixed"

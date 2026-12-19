@@ -460,7 +460,10 @@ def gate_import():
     buf = io.BytesIO()
     wb.save(buf)
     buf.seek(0)
-    a.post("/import/players", data={"file": (buf, "p.xlsx")}, content_type="multipart/form-data")
+    r = a.post("/import/players", data={"file": (buf, "p.xlsx")}, content_type="multipart/form-data")
+    import re
+    blob = re.search(r'name="blob" value="([^"]+)"', r.get_data(as_text=True)).group(1)   # preview first, then Confirm
+    a.post("/import/players", data={"blob": blob, "fname": "p.xlsx", "academy": db.current_academy(), "confirm": "1"})
     con = db.get_db()
     check(not con.execute("SELECT 1 FROM players WHERE full_name LIKE '%عمر خالد%'").fetchone(),
           "example row skipped")

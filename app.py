@@ -2455,6 +2455,11 @@ def import_template():
                      mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 
+@app.errorhandler(413)
+def too_large(_e):
+    return translate(current_lang(), "imp_toobig"), 413
+
+
 def _import_flow(kind):
     """Upload -> preview (writes nothing) -> Confirm -> save. Always into the academy you are logged into."""
     import base64
