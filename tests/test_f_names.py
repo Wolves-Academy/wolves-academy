@@ -85,7 +85,8 @@ def gate_names():
     twin = {**row, "first_name": "Jana", "middle_name": "Sami", "last_name": "Dabbas"}
     with db.use_academy("wolves"):
         con = db.get_db(); con.execute("INSERT INTO players (full_name,first_name,last_name,status,join_date) VALUES ('Jana Dabbas','Jana','Dabbas','active','2026-01-01')"); con.commit(); con.close()
-    check(it.post("/intake/add", data=twin, environ_base=REMOTE).status_code == 409, "intake: catches the 2-part twin")
+    r = it.post("/intake/add", data=twin, environ_base=REMOTE)
+    check(r.status_code == 409 and "Dabbas" not in r.get_data(as_text=True), "intake: catches the 2-part twin without echoing a name")
     r = it.post("/intake/add", data={**row, "first_name": "Ali\x00", "middle_name": "B", "last_name": "C"}, environ_base=REMOTE)
     check(r.status_code == 200, f"intake: control character scrubbed, no crash ({r.status_code})")
     page = it.get("/intake", environ_base=REMOTE).get_data(as_text=True)

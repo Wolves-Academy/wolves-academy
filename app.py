@@ -2717,9 +2717,8 @@ def intake_add():
                                  (db.today_str(),)).fetchone()["c"]
             if recent >= 300:                                   # runaway script guard
                 return jsonify({"error": "limit"}), 429
-            if dup := _dup_player(con, parts):
-                return jsonify({"error": "duplicate",
-                                "msg": f'{translate(current_lang(), "x_intake_dup")} ({dup["full_name"]})'}), 409
+            if _dup_player(con, parts):        # yes/no only: intake works across both academies
+                return jsonify({"error": "duplicate", "msg": translate(current_lang(), "x_intake_dup")}), 409
             gid = f.get("group_id")
             gid = int(gid) if gid and gid.isdigit() and con.execute(
                 "SELECT 1 FROM groups WHERE id=?", (int(gid),)).fetchone() else None
