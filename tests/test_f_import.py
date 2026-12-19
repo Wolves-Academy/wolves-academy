@@ -170,6 +170,20 @@ def gate_edges():
     check(not r["birth"] and "Package: 12" in r["notes"], "'Package' is not age")
     p = plan(_csv("Family Name,Given name\nHaddad,Sami\n"))
     check(p["rows"] and p["rows"][0]["guardian_name"] == "", "'Family Name' is not the father")
+    # IN/OUT: only IN is active. OUT, CB (callback), "Out." and any other word are not; the word is kept in the notes.
+    p = plan(_csv("Player Name,IN/OUT,Notes\nIn Kid,IN,x\nCall Kid,CB,keep me\nOut Kid,OUT,\nOdd Kid,Trial,\nArabic In,\u062f\u0627\u062e\u0644,\nLower In, in ,\nBlank Kid,,\n"))
+    st = {r["name"]: r for r in p["rows"]}
+    check(st["In Kid"]["status"] == "active" and st["Arabic In"]["status"] == "active" and st["Lower In"]["status"] == "active",
+          f"IN (any case, Arabic) stays active: {[(r['name'], r['status']) for r in p['rows']]}")
+    check(st["Call Kid"]["status"] == "left" and st["Odd Kid"]["status"] == "left" and st["Out Kid"]["status"] == "left", "CB, unknown and OUT are not active")
+    check("IN/OUT: CB" in st["Call Kid"]["notes"] and "keep me" in st["Call Kid"]["notes"], f"callback word kept in notes: {st['Call Kid']['notes']}")
+    check("IN/OUT" not in st["Out Kid"]["notes"] and "IN/OUT" not in st["In Kid"]["notes"], "plain OUT / IN add no note")
+    check(st["Blank Kid"]["status"] == "active", "a blank cell is unchanged (active)")
+    w = [x[2] for x in p["warnings"]]
+    check(any("'CB'" in x and "not active" in x and "saved as active" not in x for x in w) and not any("saved as active" in x for x in w), f"warning says not active: {w}")
+    check(len([x for x in w if "not understood" in x]) == 2, "only CB and Trial warn")
+    p = plan(_csv("Player Name,Notes\nNo Column,hi\n"))
+    check(p["rows"][0]["status"] == "active" and "IN/OUT" not in p["rows"][0]["notes"], "no IN/OUT column: everyone active as before")
     # junk rows, repeated header, OUT with spaces, OUT duplicates inside the file and on re-import
     p = plan(_csv("Player Name,IN / OUT\nOmar Out,OUT\nOmar Out,OUT\nTotal,\n650,\nPlayer Name,\nIn Kid,IN\n"))
     names = [(r["name"], r["status"]) for r in p["rows"]]

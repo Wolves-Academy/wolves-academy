@@ -158,7 +158,7 @@ _MONTHS = {m: i for i, m in enumerate(("jan", "feb", "mar", "apr", "may", "jun",
 _EXACT = {"/": "gender", "in/out": "status", "status": "status", "الحالة": "status"}
 MAX_ROWS = 5000
 _OUT = ("out", "left", "خارج", "مغادر", "منسحب")
-_IN = ("", "in", "active", "داخل", "مستمر")
+_IN = ("in", "active", "داخل", "مستمر")      # blank = the column has no answer for this row: left as active, as before
 
 
 _INVISIBLE = re.compile("[\u200b-\u200f\u202a-\u202e\ufeff]")      # marks WhatsApp/Word paste into Arabic text
@@ -377,7 +377,10 @@ def plan_players(con, file_storage, filename=None, guess=None):
             warn(n, name, "not a player name, row skipped")
             continue
         st = _clean(g("status")).lower()
-        status = "left" if st in _OUT else "active"
+        # only IN keeps a player active. OUT, CB (callback) and anything else written in the IN/OUT column is NOT active;
+        # the original word is kept in the notes so callbacks can still be found. No such column (or a blank cell) = active.
+        odd = bool(st) and st not in _OUT and st not in _IN
+        status = "left" if st in _OUT or odd else "active"
         key = norm_name(name)
         if key in names or (status == "left" and key in left_names):
             plan["skipped"].append((n, name))
@@ -398,8 +401,8 @@ def plan_players(con, file_storage, filename=None, guess=None):
             gender = "M"
             if not gd.startswith("M") and "ذكر" not in gd:
                 plan["n_nogender"] += 1
-        if st not in _OUT and st not in _IN:
-            warn(n, name, f"IN/OUT '{g('status')}' not understood, saved as active")
+        if odd:
+            warn(n, name, f"IN/OUT '{g('status')}' not understood, saved as not active (kept in notes)")
         phones = {f: _phone(g(f)) for f in ("phone", "guardian_phone", "parent2_phone")}
         for f, p in phones.items():
             if p and not re.fullmatch(r"07\d{8}", p):
@@ -415,7 +418,7 @@ def plan_players(con, file_storage, filename=None, guess=None):
             plan["n_nogroup"] += 1
             if guess:
                 group_id = guess(con, birth, gender)
-        notes = " | ".join(([g("notes")] if g("notes") else []) +
+        notes = " | ".join(([g("notes")] if g("notes") else []) + ([f"IN/OUT: {_clean(g('status'))}"] if odd else []) +
                            [f"{lbl}: {row[i].strip()}" for i, lbl in extras if i < len(row) and row[i].strip()])
         parts = name.split()
         plan["n_short"] += len(parts) < 3          # a count in the preview, not a rejection: real sheets have "Jana Dabbas"
