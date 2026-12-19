@@ -24,7 +24,7 @@
           <label class="field"><span class="label">{{ t('wp_last') }}<span class="text-bad" aria-hidden="true"> *</span></span>
             <input name="last_name" required value="{{ val('last_name') }}" class="inp" autocomplete="off"></label>
         </div>
-        <label class="field"><div class="field"><span class="label">{{ t('birth_date') }}</span>
+        <div class="field"><span class="label">{{ t('birth_date') }}</span>
           {{ birth_picker('birth_date', val('birth_date')) }}</div>
         <label class="field"><span class="label">{{ t('wp_school') }}</span>
           <input name="school" list="schoolList" value="{{ val('school') }}" class="inp" autocomplete="off" placeholder="{{ t('wp_school_ph') }}">

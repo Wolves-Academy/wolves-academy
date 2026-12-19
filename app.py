@@ -715,16 +715,24 @@ def api_players_quick():
     return jsonify({"ok": True, "players": out})
 
 
-def _name3(src, legacy_key):
-    """(first, middle, last) from three fields, or from one full-name field split on spaces
-    (older pages still cached on a phone). None unless all three parts exist."""
-    get = lambda k: " ".join(str(src.get(k) or "").split())[:60]
-    first, middle, last = get("first_name"), get("middle_name"), get("last_name")
-    if not (first or middle or last):
-        w = get(legacy_key).split()
-        if len(w) >= 3:
-            first, middle, last = w[0], " ".join(w[1:-1]), w[-1]
-    return (first, middle, last) if first and middle and last else None
+def _name_parts(src):
+    """(first, middle, last) trimmed; control and zero-width characters count as spaces."""
+    get = lambda k: " ".join(re.sub(r"[\x00-\x1f\u200b-\u200f\u2060\ufeff]", " ", str(src.get(k) or "")).split())[:60]
+    return get("first_name"), get("middle_name"), get("last_name")
+
+
+def _name3(src):
+    """(first, middle, last) from the three name fields, or None unless all three have text.
+    Control and zero-width characters count as spaces, so a part of only those is empty."""
+    parts = _name_parts(src)
+    return parts if all(parts) else None
+
+
+def _dup_player(con, parts, exclude_id=None):
+    """Same person already on file: the full 3-part name, or first+last of an older 2-part record."""
+    first, middle, last = parts
+    return (db.find_duplicate_player(con, db.compose_name(*parts), exclude_id=exclude_id)
+            or db.find_duplicate_player(con, f"{first} {last}", exclude_id=exclude_id))
 
 
 @app.route("/players/new", methods=["GET", "POST"])
@@ -741,7 +749,7 @@ def player_form(pid=None):
         f = request.form
         gphone = (f.get("guardian_phone") or "").strip()
         mphone = (f.get("parent2_phone") or "").strip()
-        first, middle, last = ((f.get(k) or "").strip() for k in ("first_name", "middle_name", "last_name"))
+        first, middle, last = _name_parts(f)
         full = db.compose_name(first, middle, last)
         if any(ph and not re.fullmatch(r"07\d{8}", ph) for ph in (gphone, mphone)):
             error = translate(current_lang(), "invalid_guardian")
@@ -749,7 +757,8 @@ def player_form(pid=None):
             error = translate(current_lang(), "w_name_required")
         elif not pid and not middle:                      # new players need all three; old records may have two
             error = translate(current_lang(), "nm3_required")
-        elif db.find_duplicate_player(con, full, exclude_id=pid):
+        elif (db.find_duplicate_player(con, full, exclude_id=pid)
+              or (not pid and middle and db.find_duplicate_player(con, f"{first} {last}"))):
             error = translate(current_lang(), "dup_player").replace("{n}", full)
         elif db.academy_info()["model"] == "private" and __import__("feat_wolves_ops").form_error(f, player):
             error = translate(current_lang(), "wo_source_required")
@@ -1343,7 +1352,7 @@ def api_attendance_add_existing():
 @require_role("admin", "coach")
 def api_attendance_add_player():
     data = request.get_json(force=True)
-    parts = _name3(data, "name")
+    parts = _name3(data)
     gid = data.get("group_id")
     if not gid:
         return jsonify({"error": "missing"}), 400
@@ -1354,7 +1363,7 @@ def api_attendance_add_player():
     if gphone and not re.fullmatch(r"07\d{8}", gphone):
         return jsonify({"error": "bad_phone"}), 400
     con = db.get_db()
-    dup = db.find_duplicate_player(con, name)
+    dup = _dup_player(con, parts)
     if dup:
         con.close()
         return jsonify({"error": "duplicate", "player_id": dup["id"]}), 409
@@ -2681,7 +2690,7 @@ def intake_add():
     if slug not in db.ACADEMIES or (current_role() == "admin" and slug != db.current_academy()):
         return jsonify({"error": "academy"}), 400      # an admin adds to their own academy only
     kind = "trial" if f.get("kind") == "trial" else "player"
-    parts = _name3(f, "full_name")
+    parts = _name3(f)
     phone = re.sub(r"[^\d+]", "", f.get("phone") or "")[:16]
     if not parts:
         return jsonify({"error": "invalid", "msg": translate(current_lang(), "nm3_required")}), 400
@@ -2701,7 +2710,7 @@ def intake_add():
                                  (db.today_str(),)).fetchone()["c"]
             if recent >= 300:                                   # runaway script guard
                 return jsonify({"error": "limit"}), 429
-            if db.find_duplicate_player(con, name):
+            if _dup_player(con, parts):
                 return jsonify({"error": "duplicate", "msg": translate(current_lang(), "x_intake_dup")}), 409
             gid = f.get("group_id")
             gid = int(gid) if gid and gid.isdigit() and con.execute(

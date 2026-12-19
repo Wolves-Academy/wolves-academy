@@ -1,8 +1,8 @@
 {# Birth date by picking: {{ birth_picker('birth_date', value) }}. Fills a hidden input of that name/id. #}
 {% macro birth_picker(name, value='') %}
-<div class="birth-pick grid grid-cols-3 gap-2" data-day="{{ t('bp_day') }}" data-month="{{ t('bp_month') }}" data-year="{{ t('bp_year') }}">
+<div class="birth-pick grid grid-cols-3 gap-2" role="group" aria-label="{{ t('birth_date') }}" data-bad="{{ t('bp_bad') }}" data-day="{{ t('bp_day') }}" data-month="{{ t('bp_month') }}" data-year="{{ t('bp_year') }}">
   <input type="hidden" name="{{ name }}" id="{{ name }}" value="{{ value or '' }}">
 </div>
-<style>.birth-pick.invalid select{border-color:rgb(var(--bad))}</style>
-<script src="/static/birth.js?v=1" defer></script>
+<style>.birth-pick select{padding-inline:.5rem}.birth-pick.invalid select{border-color:rgb(var(--bad))}</style>
+<script src="/static/birth.js?v={{ ASSET_V }}" defer></script>
 {% endmacro %}

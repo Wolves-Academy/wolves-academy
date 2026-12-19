@@ -551,7 +551,7 @@ def gate_schedule():
     tue = sat + timedelta(days=3)
     thu = sat + timedelta(days=5)
     names = lambda d, g: [x["name"] for x in a.get(f"/api/attendance?group={g}&date={d}").get_json()["players"]]
-    check("Sam Ali" in names(tue.isoformat(), 1) and "Sam Ali" not in names(thu.isoformat(), 1),
+    check("Sam A Ali" in names(tue.isoformat(), 1) and "Sam A Ali" not in names(thu.isoformat(), 1),
           "player shows on the other group's sheet only on their day")
     check(a.get(f"/api/attendance?group={wk['id']}&date={sat.isoformat()}").get_json()["training"],
           "Saturday is a training day for the weekend group")
@@ -641,10 +641,10 @@ def gate_dupes():
     check(r.status_code == 200 and "already in the system" in r.get_data(as_text=True), "form refuses same name")
     r = a.post("/players/new", data={**base, "first_name": "  DANA ", "last_name": "khalil"})
     check(r.status_code == 200 and n() == 1, "case and spaces do not get around it")
-    r = a.post("/api/attendance/add-player", json={"name": "dana  MO  KHALIL", "group_id": 1})
+    r = a.post("/api/attendance/add-player", json={"first_name": "dana", "middle_name": "MO", "last_name": " KHALIL", "group_id": 1})
     check(r.status_code == 409 and r.get_json()["error"] == "duplicate", "quick add refuses it too")
     check(n() == 1, "still one Dana after every try")
-    r = a.post("/api/attendance/add-player", json={"name": "Someone New Person", "group_id": 1})
+    r = a.post("/api/attendance/add-player", json={"first_name": "Someone", "middle_name": "New", "last_name": "Person", "group_id": 1})
     check(r.status_code == 200, "a different name is fine")
     pid = con.execute("SELECT id FROM players WHERE full_name LIKE 'Dana%'").fetchone()["id"]
     con.execute("UPDATE players SET status='left' WHERE id=?", (pid,)); con.commit()
@@ -703,13 +703,14 @@ def gate_tenancy():
     check(_login(it, "intake", "000000").status_code == 200, "wrong intake code refused")
     check(_login(it, "intake", "777777").status_code == 302, "intake login")
     for slug, nm in (("amman", "Intake Amman Kid"), ("wolves", "Intake Wolves Kid")):
-        r = it.post("/intake/add", data={"academy": slug, "kind": "trial", "full_name": nm, "phone": "0791234567",
+        a1, a2, a3 = nm.split()
+        r = it.post("/intake/add", data={"academy": slug, "kind": "trial", "first_name": a1, "middle_name": a2, "last_name": a3, "phone": "0791234567",
                                          "source": "friend", "referred_by": "Wolves Kid"}, environ_base=REMOTE)
         check(r.status_code == 200 and r.get_json().get("ok"), f"intake add {slug}: {r.get_data(as_text=True)[:80]}")
-    r = it.post("/intake/add", data={"academy": "wolves", "full_name": "Intake Wolves Kid", "phone": "0791234567"},
+    r = it.post("/intake/add", data={"academy": "wolves", "first_name": "Intake", "middle_name": "Wolves", "last_name": "Kid", "phone": "0791234567"},
                 environ_base=REMOTE)
     check(r.status_code == 409, "intake duplicate refused")
-    check(it.post("/intake/add", data={"academy": "evil", "full_name": "Zed Zed Zed", "phone": "0791234567"},
+    check(it.post("/intake/add", data={"academy": "evil", "first_name": "Zed", "middle_name": "Zed", "last_name": "Zed", "phone": "0791234567"},
                   environ_base=REMOTE).status_code == 400, "intake unknown academy")
     with db.use_academy("wolves"):
         con = db.get_db()

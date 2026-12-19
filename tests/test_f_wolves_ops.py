@@ -224,9 +224,9 @@ def gate_trials():
     # pages that embed the make-up block still render, and intake needs a source for a wolves trial
     for u in ("/dashboard", "/attendance", "/players/new", f"/players/{ref}/edit"):
         check(get(c, u).status_code == 200, u + " renders")
-    r = post(c, "/intake/add", {"academy": "wolves", "kind": "trial", "full_name": "Walk In Kid", "phone": "0790000002"})
+    r = post(c, "/intake/add", {"academy": "wolves", "kind": "trial", "first_name": "Walk", "middle_name": "In", "last_name": "Kid", "phone": "0790000002"})
     check(r.status_code == 400, "wolves trial without source refused")
-    r = post(c, "/intake/add", {"academy": "wolves", "kind": "trial", "full_name": "Walk In Kid", "phone": "0790000002",
+    r = post(c, "/intake/add", {"academy": "wolves", "kind": "trial", "first_name": "Walk", "middle_name": "In", "last_name": "Kid", "phone": "0790000002",
                                 "source": "walk_in"})
     check(r.status_code == 200, "wolves trial with source accepted")
     return "GATE_TRIALS_OK"
@@ -254,7 +254,7 @@ def gate_amman():
         check(not any("makeups" in q for q in seen), "amman never touches makeups")
         con.close()
     with db.use_academy("amman"):
-        check(post(c, "/intake/add", {"academy": "amman", "kind": "trial", "full_name": "No Source Kid", "phone": "0790000001"}).status_code in (200, 401, 403, 400), "amman intake ok")
+        check(post(c, "/intake/add", {"academy": "amman", "kind": "trial", "first_name": "No", "middle_name": "Source", "last_name": "Kid", "phone": "0790000001"}).status_code in (200, 401, 403, 400), "amman intake ok")
     # wolves delete player removes make-ups
     return "GATE_AMMAN_OK"
 

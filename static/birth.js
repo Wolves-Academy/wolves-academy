@@ -21,10 +21,13 @@
       let v = '';
       if (d.value && m.value && y.value) {
         const dt = new Date(+y.value, +m.value - 1, +d.value);
-        const ok = dt.getMonth() === +m.value - 1;                     // 31 Feb is not a date
-        box.classList.toggle('invalid', !ok);
-        if (ok) v = `${y.value}-${String(m.value).padStart(2, '0')}-${String(d.value).padStart(2, '0')}`;
+        if (dt.getMonth() === +m.value - 1)                            // 31 Feb is not a date
+          v = `${y.value}-${String(m.value).padStart(2, '0')}-${String(d.value).padStart(2, '0')}`;
       }
+      // something picked but not a full valid date: stop the form instead of silently saving no date
+      const bad = !v && (d.value || m.value || y.value);
+      box.classList.toggle('invalid', !!bad);
+      d.setCustomValidity(bad ? box.dataset.bad : '');
       if (hid.value !== v) { hid.value = v; hid.dispatchEvent(new Event('change', { bubbles: true })); }
     };
     [d, m, y].forEach(s => s.addEventListener('change', sync));

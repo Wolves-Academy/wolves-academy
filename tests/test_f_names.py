@@ -8,6 +8,7 @@ def gate_names():
     for academy in ("amman", "wolves"):
         c = login(academy)
         page = get(c, "/players/new").get_data(as_text=True)
+        check(page.count("<label") == page.count("</label>"), f"{academy}: player form labels balanced")
         check(page.count('aria-hidden="true"> *') >= 3 and 'name="middle_name" required' in page, f"{academy}: three red stars, middle required")
         check('class="birth-pick' in page and 'type="hidden" name="birth_date"' in page and 'type="date" value' not in page.split("birth_date")[1][:80],
               f"{academy}: birth date is a picker")
@@ -32,6 +33,18 @@ def gate_names():
         r = post(c, f"/players/{old}/edit", {"first_name": "Jana", "last_name": "Dabbas", "gender": "F", "status": "active", "notes": "x",
                                               "source": "friend"})
         check(r.status_code == 302, f"{academy}: editing a 2-part player still saves ({r.status_code})")
+        with db.use_academy(academy):
+            con = db.get_db()
+            o = con.execute("SELECT full_name, middle_name FROM players WHERE id=?", (old,)).fetchone()
+            check(o["full_name"] == "Jana Dabbas" and not o["middle_name"], f"{academy}: 2-part name kept as is")
+            con.close()
+        # a new 3-part name must still hit the older 2-part record (same first + last)
+        r = post(c, "/players/new", {**base, "first_name": "Jana", "middle_name": "Sami", "last_name": "Dabbas"})
+        check(r.status_code == 200 and "already in the system" in r.get_data(as_text=True), f"{academy}: form catches the 2-part twin")
+        # empty-looking parts are empty
+        for bad in ("\u200b", "\u200f\ufeff", "\x00"):
+            r = post(c, "/players/new", {**base, "first_name": "Zed", "middle_name": bad, "last_name": "Zee"})
+            check(r.status_code == 200 and "all required" in r.get_data(as_text=True), f"{academy}: invisible middle {bad!r} refused")
         # court add
         with db.use_academy(academy):
             con = db.get_db()
@@ -42,6 +55,10 @@ def gate_names():
         check(r.status_code == 400 and r.get_json()["error"] == "name3", f"{academy}: court add needs 3")
         r = c.post("/api/attendance/add-player", json={"first_name": "Lina", "middle_name": "Ali", "last_name": "Omar", "group_id": gid}, environ_base=REMOTE)
         check(r.status_code == 200, f"{academy}: court add with 3 ok")
+        r = c.post("/api/attendance/add-player", json={"name": "Old Style Name", "group_id": gid}, environ_base=REMOTE)
+        check(r.status_code == 400, f"{academy}: one-field name no longer accepted")
+        r = c.post("/api/attendance/add-player", json={"first_name": "Jana", "middle_name": "Sami", "last_name": "Dabbas", "group_id": gid}, environ_base=REMOTE)
+        check(r.status_code == 409, f"{academy}: court add catches the 2-part twin")
         with db.use_academy(academy):
             con = db.get_db()
             p = con.execute("SELECT * FROM players WHERE first_name='Lina'").fetchone()
@@ -63,7 +80,14 @@ def gate_names():
         p = con.execute("SELECT * FROM players WHERE first_name='Rami'").fetchone()
         check(p and p["middle_name"] == "Sami" and p["birth_date"] == "2013-04-25", "intake: parts and picked birth date stored")
         con.close()
+    twin = {**row, "first_name": "Jana", "middle_name": "Sami", "last_name": "Dabbas"}
+    with db.use_academy("wolves"):
+        con = db.get_db(); con.execute("INSERT INTO players (full_name,first_name,last_name,status,join_date) VALUES ('Jana Dabbas','Jana','Dabbas','active','2026-01-01')"); con.commit(); con.close()
+    check(it.post("/intake/add", data=twin, environ_base=REMOTE).status_code == 409, "intake: catches the 2-part twin")
+    r = it.post("/intake/add", data={**row, "first_name": "Ali\x00", "middle_name": "B", "last_name": "C"}, environ_base=REMOTE)
+    check(r.status_code == 200, f"intake: control character scrubbed, no crash ({r.status_code})")
     page = it.get("/intake", environ_base=REMOTE).get_data(as_text=True)
+    check(page.count("<label") == page.count("</label>"), "intake form labels balanced")
     check(page.count('aria-hidden="true"> *') >= 3 and 'class="birth-pick' in page, "intake form: stars and birth picker")
     return "GATE_NAMES_OK"
 
