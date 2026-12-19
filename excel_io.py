@@ -158,7 +158,7 @@ _MONTHS = {m: i for i, m in enumerate(("jan", "feb", "mar", "apr", "may", "jun",
 _EXACT = {"/": "gender", "in/out": "status", "status": "status", "الحالة": "status"}
 MAX_ROWS = 5000
 _OUT = ("out", "left", "خارج", "مغادر", "منسحب")
-_IN = ("in", "active", "داخل", "مستمر")      # blank = the column has no answer for this row: left as active, as before
+_IN = ("in", "active", "داخل", "مستمر", "فعال", "فعّال", "نشط")      # blank = the column has no answer for this row: left as active, as before
 
 
 _INVISIBLE = re.compile("[\u200b-\u200f\u202a-\u202e\ufeff]")      # marks WhatsApp/Word paste into Arabic text
@@ -376,11 +376,14 @@ def plan_players(con, file_storage, filename=None, guess=None):
         if not re.search(r"[^\W\d_]", name) or name.lower() in (hdr_name, "المجموع") or re.match(r"(sub)?totals?\b", name.lower()):
             warn(n, name, "not a player name, row skipped")
             continue
-        st = _clean(g("status")).lower()
-        # only IN keeps a player active. OUT, CB (callback) and anything else written in the IN/OUT column is NOT active;
-        # the original word is kept in the notes so callbacks can still be found. No such column (or a blank cell) = active.
+        st = _clean(g("status")).lower().rstrip(".:*?!✓✔ ")
+        # in a column headed IN/OUT only IN keeps a player active: OUT, CB (callback) and any other word are NOT active, and
+        # the original word is kept in the notes so callbacks can still be found. A bare "Status" column often holds other
+        # things (paid, frozen, yes), so there only OUT counts as left. No such column, or a blank cell = active.
         odd = bool(st) and st not in _OUT and st not in _IN
-        status = "left" if st in _OUT or odd else "active"
+        strict = bool(header) and "status" in cols and _clean(header[cols["status"]]).lower().replace(" ", "") == "in/out"
+        odd_left = odd and strict
+        status = "left" if st in _OUT or odd_left else "active"
         key = norm_name(name)
         if key in names or (status == "left" and key in left_names):
             plan["skipped"].append((n, name))
@@ -402,7 +405,7 @@ def plan_players(con, file_storage, filename=None, guess=None):
             if not gd.startswith("M") and "ذكر" not in gd:
                 plan["n_nogender"] += 1
         if odd:
-            warn(n, name, f"IN/OUT '{g('status')}' not understood, saved as not active (kept in notes)")
+            warn(n, name, f"IN/OUT '{g('status')}' not understood, saved as " + ("not active (kept in notes)" if strict else "active"))
         phones = {f: _phone(g(f)) for f in ("phone", "guardian_phone", "parent2_phone")}
         for f, p in phones.items():
             if p and not re.fullmatch(r"07\d{8}", p):
@@ -418,7 +421,7 @@ def plan_players(con, file_storage, filename=None, guess=None):
             plan["n_nogroup"] += 1
             if guess:
                 group_id = guess(con, birth, gender)
-        notes = " | ".join(([g("notes")] if g("notes") else []) + ([f"IN/OUT: {_clean(g('status'))}"] if odd else []) +
+        notes = " | ".join(([g("notes")] if g("notes") else []) + ([f"IN/OUT: {_clean(g('status'))}"] if odd_left else []) +
                            [f"{lbl}: {row[i].strip()}" for i, lbl in extras if i < len(row) and row[i].strip()])
         parts = name.split()
         plan["n_short"] += len(parts) < 3          # a count in the preview, not a rejection: real sheets have "Jana Dabbas"

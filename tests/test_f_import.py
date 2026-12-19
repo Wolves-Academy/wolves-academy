@@ -63,7 +63,7 @@ def _run(academy):
     check("Nothing was saved" in r.get_data(as_text=True), f"{academy}: wrong-academy confirm refused")
     r = post(c, "/import/players", {"blob": blob, "fname": "players.xlsx", "academy": academy, "confirm": "1"})
     msg = r.get_data(as_text=True)
-    check("Imported 5 players (1 marked left)" in msg and "Skipped 1" in msg, f"{academy}: result message: {msg[-300:]}")
+    check("Imported 5 players (1 not active)" in msg and "Skipped 1" in msg, f"{academy}: result message: {msg[-300:]}")
     with db.use_academy(academy):
         con = db.get_db()
         g = {r["name_en"]: r["id"] for r in con.execute("SELECT id, name_en FROM groups").fetchall()}
@@ -184,6 +184,22 @@ def gate_edges():
     check(len([x for x in w if "not understood" in x]) == 2, "only CB and Trial warn")
     p = plan(_csv("Player Name,Notes\nNo Column,hi\n"))
     check(p["rows"][0]["status"] == "active" and "IN/OUT" not in p["rows"][0]["notes"], "no IN/OUT column: everyone active as before")
+    # trailing marks do not turn IN into something else; the app's own Arabic word for active is IN
+    p = plan(_csv("Player Name,IN / OUT\nA Dot,In.\nB Star,IN*\nC Tick,IN \u2713\nD Out,Out.\nE Ar,\u0641\u0639\u0651\u0627\u0644\n"))
+    s2 = {r["name"]: r["status"] for r in p["rows"]}
+    check(s2 == {"A Dot": "active", "B Star": "active", "C Tick": "active", "D Out": "left", "E Ar": "active"}, f"trailing marks: {s2}")
+    # a bare Status / الحالة column is NOT IN/OUT: it may hold paid, frozen, yes ... so only OUT leaves, the rest stays active (warned)
+    p = plan(_csv("Player Name,Status\nPaid Kid,Paid\nGone Kid2,OUT\nOk Kid,\n"))
+    s3 = {r["name"]: (r["status"], r["notes"]) for r in p["rows"]}
+    check(s3["Paid Kid"] == ("active", "") and s3["Gone Kid2"][0] == "left" and s3["Ok Kid"][0] == "active", f"bare Status column: {s3}")
+    check(any("'Paid'" in w[2] and w[2].endswith("saved as active") for w in p["warnings"]), "bare Status 'Paid' warns and is saved as active")
+    p = plan(_csv("Player Name,\u0627\u0644\u062d\u0627\u0644\u0629\nFrozen Kid,frozen\nYes Kid,\u0646\u0639\u0645\n"))
+    check(all(r["status"] == "active" for r in p["rows"]) and len(p["rows"]) == 2, "Arabic bare status column does not flip players to left")
+    # a callback who is already an active player is skipped, not added as a second (left) one
+    con.execute("INSERT INTO players (full_name, status, join_date) VALUES ('Dup Active','active','2020-01-01')")
+    con.commit()
+    p = plan(_csv("Player Name,IN/OUT\nDup Active,CB\n"))
+    check(not p["rows"] and len(p["skipped"]) == 1, "a callback row for an existing active player is skipped")
     # junk rows, repeated header, OUT with spaces, OUT duplicates inside the file and on re-import
     p = plan(_csv("Player Name,IN / OUT\nOmar Out,OUT\nOmar Out,OUT\nTotal,\n650,\nPlayer Name,\nIn Kid,IN\n"))
     names = [(r["name"], r["status"]) for r in p["rows"]]
