@@ -12,7 +12,7 @@ if _u and not any(h in _u for h in ("127.0.0.1", "localhost", "[::1]")) and not 
 
 sys.path.insert(0, ROOT)
 os.chdir(ROOT)
-os.environ.setdefault("DB_POOL_MAX", "1")
+os.environ["DB_POOL_MAX"] = "1"      # the leak probe below is only meaningful with a single slot
 import database as db  # noqa: E402
 
 assert db.is_postgres(), "set DATABASE_URL"

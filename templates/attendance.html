@@ -466,6 +466,7 @@ document.getElementById('allBtn').addEventListener('click', async () => {
 });
 document.getElementById('closeBtn').addEventListener('click', async () => {
   const r = await fetch(`/api/attendance/summary?group=${groupSel.value}&date=${curDate}`);
+  if (!r.ok) { toast(I18N.saveError); return; }
   const d = await r.json();
   document.getElementById('summaryText').textContent = d.text;
   document.getElementById('copied').classList.add('hidden');

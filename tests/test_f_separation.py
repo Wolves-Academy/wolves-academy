@@ -24,7 +24,7 @@ PH = {"amman": "791110001", "wolves": "792220002"}
 # money figures differ per academy, so a leaked total shows up as the other academy's number
 FIG = {"amman": (4321.5, 9871.25, 5551), "wolves": (6543.5, 8761.25, 7771)}
 # routes that change by themselves between two requests (tokens, clocks) or end the session: scanned, not compared
-VOLATILE = {"api_checkin_qr", "coach_checkin_page", "qr_page", "api_keepalive", "healthz", "wa_home", "wa_history"}
+VOLATILE = {"api_checkin_qr", "coach_checkin_page", "qr_page", "api_keepalive", "healthz"}   # tokens / clocks that change by themselves
 SKIP = {"static", "logout", "wa_webhook", "login", "intake_groups", "service_worker", "api_attendance_summary"}
 
 
@@ -43,7 +43,7 @@ def seed(slug, pad=0):
         con.commit()
         ids["pid"] = new_player(con, f"{m}Kid {m}Mid {m}Last", gid=None, school=f"{m}School", guardian_name=f"{m}Parent",
                                 guardian_phone="0" + PH[slug], phone="0" + PH[slug], notes=f"{m}Note")
-        db.create_subscription(con, ids["pid"], iso(-3), price=FIG[slug][0], sessions_total=8, amount=FIG[slug][0], method="cash",
+        db.create_subscription(con, ids["pid"], iso(-3), price=FIG[slug][0], sessions_total=8, amount=FIG[slug][0], method="cash", pay_date=iso(0),
                                note=f"{m}Pay")
         ids["pay"] = con.execute("SELECT id FROM payments WHERE note=?", (f"{m}Pay",)).fetchone()["id"]
         ids["sub"] = con.execute("SELECT id FROM subscriptions WHERE player_id=?", (ids["pid"],)).fetchone()["id"]
@@ -51,9 +51,9 @@ def seed(slug, pad=0):
         ids["cid"] = con.execute("INSERT INTO coaches (name, phone, salary_type, salary_amount, active, join_date, code) "
                                  "VALUES (?,?,?,?,?,?,?)", (f"{m}Coach", "0" + PH[slug], "monthly", 777, 1, iso(-90),
                                                             ids["code"])).lastrowid
-        con.execute("INSERT INTO expenses (date, category, amount, note) VALUES (?,?,?,?)", (iso(-1), "other", FIG[slug][1], f"{m}Exp"))
+        con.execute("INSERT INTO expenses (date, category, amount, note) VALUES (?,?,?,?)", (iso(0), "other", FIG[slug][1], f"{m}Exp"))
         con.execute("INSERT INTO events (title, kind, partner, date, amount, notes) VALUES (?,?,?,?,?,?)",
-                    (f"{m}Event", "other", f"{m}Partner", iso(5), float(FIG[slug][2]), f"{m}EvNote"))
+                    (f"{m}Event", "other", f"{m}Partner", iso(0), float(FIG[slug][2]), f"{m}EvNote"))
         ids["gid"] = con.execute("INSERT INTO groups (name_ar, name_en) VALUES (?,?)", (f"{m}ع", f"{m}Group")).lastrowid
         con.commit()
         con.close()
@@ -64,7 +64,8 @@ def counts(slug):
     with db.use_academy(slug):
         con = db.get_db()
         out = {t: con.execute(f"SELECT COUNT(*) c FROM {t}").fetchone()["c"]
-               for t in ("players", "payments", "coaches", "groups", "subscriptions", "expenses", "events")}
+               for t in ("players", "payments", "coaches", "groups", "subscriptions", "expenses", "events", "attendance",
+                    "player_freezes", "coach_attendance", "salary_payouts")}
         con.close()
     return out
 
@@ -81,8 +82,8 @@ def text_of(r):
 
 
 def stable(txt):
-    """Drop the clock times an export stamps inside itself."""
-    return re.sub(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z?", "T", txt)
+    """Drop the clock times a page or export stamps inside itself (minutes may roll over between two crawls)."""
+    return re.sub(r"\d{4}-\d\d-\d\d[ T]\d\d:\d\d(?::\d\d)?(?:\.\d+)?Z?", "T", txt)
 
 
 def routes():
@@ -165,7 +166,9 @@ def run(viewer, other):
                 f"/api/players/{o['pid']}/renew", f"/api/players/{o['pid']}/approve", f"/api/players/{o['pid']}/reject",
                 f"/trials/{o['pid']}/convert", f"/trials/{o['pid']}/decline", f"/payments/{o['pay']}/edit",
                 f"/subscriptions/{o['sub']}/edit", f"/coaches/{o['cid']}/pay", f"/coaches/{o['cid']}/present"):
-        r = post(a, url, {"amount": "5"})
+        # the /api/ money endpoints read JSON (form data would 400 before touching anything)
+        r = (a.post(url, json={"amount": 5, "price": 50, "sessions_total": 8, "date": iso(0)}, environ_base=REMOTE)
+             if url.startswith("/api/") else post(a, url, {"amount": "5"}))
         check(r.status_code < 500, f"{viewer}: POST {url} -> {r.status_code}")
     check(counts(other) == before, f"{viewer}'s admin changed {other}: {before} -> {counts(other)}")
     # assistant
@@ -223,6 +226,10 @@ def gate_files():
         for url in ("/export/all", "/payments/export"):
             cd = get(c, url).headers.get("Content-Disposition", "")
             check(slug in cd, f"{slug} {url} download name has no academy in it: {cd}")
+    # the daily hook itself (not just the helper) writes one export per academy, named for it
+    have = sorted(os.listdir(appmod.EXPORTS_DIR)) if os.path.isdir(appmod.EXPORTS_DIR) else []
+    check(any(f.startswith("academy-export-") for f in have) and any(f.startswith("wolves-export-") for f in have),
+          f"daily hook should leave one export per academy, found {have}")
     import excel_io
     d = os.path.join(TMP, "exp")
     paths = []

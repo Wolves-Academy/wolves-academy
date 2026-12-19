@@ -979,11 +979,22 @@ def api_renew_info(pid):
                     "left": info["left"], "active": info["active"], "balance": balance})
 
 
+def _no_player(con, pid):
+    """A 404 reply (connection closed) when this academy has no player `pid`, else None. Ids repeat across the two
+    academies, so an id from the other one is simply unknown here; without this the database foreign key answers 500."""
+    if con.execute("SELECT 1 FROM players WHERE id=?", (pid,)).fetchone():
+        return None
+    con.close()
+    return jsonify({"error": "not_found"}), 404
+
+
 @app.route("/api/players/<int:pid>/renew", methods=["POST"])
 @require_role("admin")
 def api_renew(pid):
     data = request.get_json(force=True)
     con = db.get_db()
+    if (gone := _no_player(con, pid)):
+        return gone
     start = _iso(data.get("start_date")) or date.today().isoformat()
     try:
         sub_id, receipt = db.create_subscription(
@@ -1014,6 +1025,8 @@ def api_pay(pid):
     if amount <= 0:
         return jsonify({"error": "amount"}), 400
     con = db.get_db()
+    if (gone := _no_player(con, pid)):
+        return gone
     try:
         receipt = db.add_payment(con, pid, amount, _iso(data.get("pay_date")),
                                  data.get("method", "cash"), (data.get("note") or "").strip(),
@@ -1056,12 +1069,10 @@ def _weekdays_of_slots(con, slots_csv):
 def api_freeze(pid):
     data = request.get_json(silent=True) or {}
     con = db.get_db()
-    try:
-        if not con.execute("SELECT 1 FROM players WHERE id=?", (pid,)).fetchone():
-            return jsonify({"error": "not_found"}), 404
-        db.freeze_player(con, pid, _iso(data.get("date")), _iso(data.get("until")))
-    finally:
-        con.close()
+    if (gone := _no_player(con, pid)):
+        return gone
+    db.freeze_player(con, pid, _iso(data.get("date")), _iso(data.get("until")))
+    con.close()
     return jsonify({"ok": True})
 
 
@@ -1085,6 +1096,8 @@ def freeze_delete(fid):
 def api_unfreeze(pid):
     data = request.get_json(silent=True) or {}
     con = db.get_db()
+    if (gone := _no_player(con, pid)):
+        return gone
     db.unfreeze_player(con, pid, _iso(data.get("date")))
     con.close()
     return jsonify({"ok": True})
@@ -1457,6 +1470,8 @@ def api_attendance_mark_all():
 def api_attendance_summary():
     gid = request.args.get("group", type=int)
     sdate = request.args.get("date") or date.today().isoformat()
+    if not gid:
+        return jsonify({"error": "group"}), 400
     con = db.get_db()
     g = con.execute("SELECT * FROM groups WHERE id=?", (gid,)).fetchone()
     if not g:
