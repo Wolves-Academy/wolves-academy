@@ -66,14 +66,16 @@ def compute(con, host, lang="en", today=None, settings=None):
             db.read_cache_end()
 
 
-def _cannot_outlive(newer, older):
-    """True when the older package cannot still be running after the newer one has ended.
+def _cannot_outlive(newer, prog, older, private):
+    """True when the older package cannot still be running after the newer one (progress `prog`) has ended.
     Both count real sessions from their own start on one shared calendar (same player, same closed days
     and freezes), so an older package outlasts a newer one only with MORE sessions. Saves computing every
-    old package of every lapsed player. (Not valid with legacy paused days, so those are always computed.)"""
+    old package of every lapsed player. Always computed instead: private academies (make-ups move an end
+    date), a newer package with no calendar dates, legacy paused days, and rows with no sessions (they
+    keep their stored expiry)."""
     paused = lambda s: "paused_days" in s.keys() and (s["paused_days"] or 0)
-    return (int(older["sessions_total"] or 0) <= int(newer["sessions_total"] or 0)
-            and not paused(older) and not paused(newer))
+    return (not private and bool(prog["dates"]) and not paused(older) and not paused(newer)
+            and 0 < int(older["sessions_total"] or 0) <= int(newer["sessions_total"] or 0))
 
 
 def _compute(con, host, lang, today, settings):
@@ -99,10 +101,10 @@ def _compute(con, host, lang, today, settings):
         prog = db.sub_progress(con, latest, st)
         if latest["start_date"] > today.isoformat() or not prog["active"]:
             # one waits to start, or a newer drop-in already ended: show the package running now
-            ended = latest["start_date"] <= today.isoformat() and prog["dates"] and not private
+            ended = latest["start_date"] <= today.isoformat()
             for older in mine[1:]:
                 if older["start_date"] <= today.isoformat():
-                    if ended and _cannot_outlive(latest, older):
+                    if ended and _cannot_outlive(latest, prog, older, private):
                         continue
                     running = db.sub_progress(con, older, st)
                     if running["active"]:

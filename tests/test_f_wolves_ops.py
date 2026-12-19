@@ -176,6 +176,7 @@ def gate_rules():
         with db.use_academy("wolves"):
             con = db.get_db()
             _absent(con, pid, dates[1])
+            check(any(a["pid"] == pid and a["d"] == dates[1].isoformat() for a in ops.pending_absences(con)), "listed before")
             ops.keep_deducted(con, pid, dates[1].isoformat())
             check(not any(a["pid"] == pid and a["d"] == dates[1].isoformat() for a in ops.pending_absences(con)), "decided")
             con.close()

@@ -199,15 +199,25 @@ def gate_prune():
             if i % 7 == 0:
                 db.freeze_player(con, pid, on=iso(rnd.randint(-60, -5)), until=iso(rnd.randint(-4, 10)))
         con.close()
-    pages = {}
+    with db.use_academy("amman"):          # control: a big older package still running behind an ended drop-in
+        con = db.get_db()
+        keep = new_player(con, "Prn Keep", gid=None, guardian_phone=PHONE)
+        _pkg(con, keep, -30, sessions=24); _pkg(con, keep, -12, sessions=1)
+        con.close()
+    pages, hits = {}, []
     orig = fr._cannot_outlive
+
+    def spy(*a):
+        hits.append(orig(*a)); return hits[-1]
     try:
-        for label, fn in (("with", orig), ("without", lambda a, b: False)):
+        for label, fn in (("with", spy), ("without", lambda *a: False)):
             fr._cannot_outlive = fn
             pages[label] = {t: _tab(am, t) for t in ("active", "due")}
     finally:
         fr._cannot_outlive = orig
     check(pages["with"] == pages["without"], "shortcut changes nothing on the active and due lists")
+    check(any(hits) and not all(hits), "the shortcut skipped some older packages and computed others")
+    check("Prn Keep" in pages["with"]["active"], "a bigger older package behind an ended drop-in is still listed")
     check(all(pages["with"][t].count("Prn Kid") > 5 for t in ("active", "due")), "both lists have players (the comparison means something)")
     return "GATE_RENEWALS_PRUNE_OK"
 
