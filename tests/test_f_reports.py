@@ -160,7 +160,9 @@ def gate_preview():
         "real=time.monotonic; time.monotonic=lambda: real()+60\n"
         "r=app.app.test_client().get('/login')\n"
         "print(r.status_code, len(calls), repr(db._pg_url()))\n")
-    env = dict(os.environ, VERCEL_ENV="preview", DATABASE_URL="postgresql://u:p@127.0.0.1:1/x")
+    # no local-admin shortcut: the test client is on localhost, and an admin request would run the daily
+    # freeze sync against whatever local SQLite file exists (none in a fresh checkout)
+    env = dict(os.environ, VERCEL_ENV="preview", DATABASE_URL="postgresql://u:p@127.0.0.1:1/x", WSA_NO_LOCAL_ADMIN="1")
     env.pop("WSA_PREVIEW_DB_OK", None)
     out = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True).stdout
     check(out.strip().splitlines()[-1:] == ["503 0 ''"], "blocked preview: " + out)
