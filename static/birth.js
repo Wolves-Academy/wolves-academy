@@ -5,6 +5,8 @@
   const MONTHS = AR ? ['كانون الثاني', 'شباط', 'آذار', 'نيسان', 'أيار', 'حزيران', 'تموز', 'آب', 'أيلول', 'تشرين الأول', 'تشرين الثاني', 'كانون الأول']
                     : ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
   function build(box) {
+    if (box.dataset.ready) return;
+    box.dataset.ready = 1;
     const hid = box.querySelector('input[type=hidden]');
     const mk = (label, opts) => { const s = document.createElement('select'); s.className = 'inp num';
       s.setAttribute('aria-label', label); s.innerHTML = `<option value="">${label}</option>${opts}`; return s; };

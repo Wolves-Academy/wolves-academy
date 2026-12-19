@@ -40,9 +40,11 @@ def gate_names():
             con.close()
         # a new 3-part name must still hit the older 2-part record (same first + last)
         r = post(c, "/players/new", {**base, "first_name": "Jana", "middle_name": "Sami", "last_name": "Dabbas"})
-        check(r.status_code == 200 and "already in the system" in r.get_data(as_text=True), f"{academy}: form catches the 2-part twin")
+        html = r.get_data(as_text=True)
+        check(r.status_code == 200 and "Jana Dabbas is already in the system" in html and "add its middle name" in html,
+              f"{academy}: form catches the 2-part twin and names the older record")
         # empty-looking parts are empty
-        for bad in ("\u200b", "\u200f\ufeff", "\x00"):
+        for bad in ("\u200b", "\u200f\ufeff", "\x00", "\u202b", "\u061c", "\u00ad"):
             r = post(c, "/players/new", {**base, "first_name": "Zed", "middle_name": bad, "last_name": "Zee"})
             check(r.status_code == 200 and "all required" in r.get_data(as_text=True), f"{academy}: invisible middle {bad!r} refused")
         # court add
@@ -58,7 +60,7 @@ def gate_names():
         r = c.post("/api/attendance/add-player", json={"name": "Old Style Name", "group_id": gid}, environ_base=REMOTE)
         check(r.status_code == 400, f"{academy}: one-field name no longer accepted")
         r = c.post("/api/attendance/add-player", json={"first_name": "Jana", "middle_name": "Sami", "last_name": "Dabbas", "group_id": gid}, environ_base=REMOTE)
-        check(r.status_code == 409, f"{academy}: court add catches the 2-part twin")
+        check(r.status_code == 409 and r.get_json().get("name") == "Jana Dabbas", f"{academy}: court add catches the 2-part twin")
         with db.use_academy(academy):
             con = db.get_db()
             p = con.execute("SELECT * FROM players WHERE first_name='Lina'").fetchone()

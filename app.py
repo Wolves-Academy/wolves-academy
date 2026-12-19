@@ -9,6 +9,7 @@ import io
 import json
 import os
 import re
+import unicodedata
 import sys
 import subprocess
 import threading
@@ -716,8 +717,12 @@ def api_players_quick():
 
 
 def _name_parts(src):
-    """(first, middle, last) trimmed; control and zero-width characters count as spaces."""
-    get = lambda k: " ".join(re.sub(r"[\x00-\x1f\u200b-\u200f\u2060\ufeff]", " ", str(src.get(k) or "")).split())[:60]
+    """(first, middle, last) trimmed. Invisible format characters (zero-width, bidi marks, soft hyphen:
+    what a paste from WhatsApp or Word brings) are dropped; control characters count as spaces."""
+    def get(k):
+        s = "".join(" " if unicodedata.category(c) == "Cc" else c for c in str(src.get(k) or "")
+                    if unicodedata.category(c) != "Cf")
+        return " ".join(s.split())[:60]
     return get("first_name"), get("middle_name"), get("last_name")
 
 
@@ -757,9 +762,11 @@ def player_form(pid=None):
             error = translate(current_lang(), "w_name_required")
         elif not pid and not middle:                      # new players need all three; old records may have two
             error = translate(current_lang(), "nm3_required")
-        elif (db.find_duplicate_player(con, full, exclude_id=pid)
-              or (not pid and middle and db.find_duplicate_player(con, f"{first} {last}"))):
-            error = translate(current_lang(), "dup_player").replace("{n}", full)
+        elif dup := (db.find_duplicate_player(con, full, exclude_id=pid)
+                     or (not pid and db.find_duplicate_player(con, f"{first} {last}"))):
+            error = translate(current_lang(), "dup_player").replace("{n}", dup["full_name"])
+            if dup["full_name"] != full:        # an older record without a middle name
+                error += " " + translate(current_lang(), "nm3_twin_hint")
         elif db.academy_info()["model"] == "private" and __import__("feat_wolves_ops").form_error(f, player):
             error = translate(current_lang(), "wo_source_required")
         else:
@@ -1366,7 +1373,7 @@ def api_attendance_add_player():
     dup = _dup_player(con, parts)
     if dup:
         con.close()
-        return jsonify({"error": "duplicate", "player_id": dup["id"]}), 409
+        return jsonify({"error": "duplicate", "player_id": dup["id"], "name": dup["full_name"]}), 409
     grp = con.execute("SELECT * FROM groups WHERE id=?", (int(gid),)).fetchone()
     gender = grp["gender"] if grp and grp["gender"] in ("M", "F") else "M"
     # admins adding this way still create a pending row so it's reviewed like any other
@@ -2710,8 +2717,9 @@ def intake_add():
                                  (db.today_str(),)).fetchone()["c"]
             if recent >= 300:                                   # runaway script guard
                 return jsonify({"error": "limit"}), 429
-            if _dup_player(con, parts):
-                return jsonify({"error": "duplicate", "msg": translate(current_lang(), "x_intake_dup")}), 409
+            if dup := _dup_player(con, parts):
+                return jsonify({"error": "duplicate",
+                                "msg": f'{translate(current_lang(), "x_intake_dup")} ({dup["full_name"]})'}), 409
             gid = f.get("group_id")
             gid = int(gid) if gid and gid.isdigit() and con.execute(
                 "SELECT 1 FROM groups WHERE id=?", (int(gid),)).fetchone() else None

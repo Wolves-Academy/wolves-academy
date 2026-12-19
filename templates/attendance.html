@@ -181,7 +181,7 @@
         <summary class="sub font-semibold py-2 text-accent">{{ t('w_add_new_instead') }}</summary>
         <div class="space-y-3 pt-2">
           <p class="sub">{{ t('add_player_hint') }}</p>
-          <div class="grid gap-3 sm:grid-cols-3">
+          <div class="grid gap-3">
             <label class="field"><span class="label">{{ t('wp_first') }}<span class="text-bad" aria-hidden="true"> *</span></span><input id="npFirst" type="text" autocomplete="off" class="inp" required></label>
             <label class="field"><span class="label">{{ t('wp_middle') }}<span class="text-bad" aria-hidden="true"> *</span></span><input id="npMiddle" type="text" autocomplete="off" class="inp" required></label>
             <label class="field"><span class="label">{{ t('wp_last') }}<span class="text-bad" aria-hidden="true"> *</span></span><input id="npLast" type="text" autocomplete="off" class="inp" required></label>
@@ -520,7 +520,8 @@ async function submitAdd(){
   const r = await fetch('/api/attendance/add-player', { method:'POST', headers:{'Content-Type':'application/json'},
     body: JSON.stringify({first_name, middle_name, last_name, guardian_phone: phone, group_id: groupSel.value}) });
   btn.disabled = false; btn.textContent = I18N.add;
-  if (!r.ok) { err.textContent = r.status === 409 ? I18N.dup : I18N.addFailed; err.classList.remove('hidden'); return; }
+  if (!r.ok) { const j = await r.json().catch(() => ({}));
+    err.textContent = r.status === 409 ? I18N.dup + (j.name ? ' (' + j.name + ')' : '') : (j.msg || I18N.addFailed); err.classList.remove('hidden'); return; }
   const d = await r.json();
   players.push(d.player); players.sort((a,b) => a.name.localeCompare(b.name));
   ALL = null;
