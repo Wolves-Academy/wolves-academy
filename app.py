@@ -267,12 +267,15 @@ def daily_backup_hook():
     slug = db.current_academy()
     if _last_backup_check.get(slug) != t:
         _last_backup_check[slug] = t
-        db.backup_db()
-        con = db.get_db()
-        try:
-            excel_io.weekly_auto_export(con, EXPORTS_DIR, "academy-export-" if slug == "amman" else slug + "-export-")
-        finally:
-            con.close()
+        try:                       # a full disk or a missing file must never turn the day's first page view into a 500
+            db.backup_db()
+            con = db.get_db()
+            try:
+                excel_io.weekly_auto_export(con, EXPORTS_DIR, "academy-export-" if slug == "amman" else slug + "-export-")
+            finally:
+                con.close()
+        except Exception:
+            app.logger.exception("daily backup/export failed for %s", slug)
 
 
 def current_lang():
