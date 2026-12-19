@@ -181,5 +181,36 @@ def gate_perf():
     return "GATE_RENEWALS_PERF_OK"
 
 
+def gate_prune():
+    """The shortcut that skips old packages which cannot outlive an ended newer one must never change who is
+    listed: same /renewals pages with and without it, over random package mixes, freezes and a closed day."""
+    import random
+    import feat_renewals as fr
+    rnd = random.Random(7)
+    set_days(["Sunday", "Tuesday", "Thursday"])
+    am = login("amman")
+    with db.use_academy("amman"):
+        st = db.get_settings(); st["closed_days"] = [iso(-20), iso(-9), iso(3)]; db.save_settings(st)
+        con = db.get_db()
+        for i in range(90):
+            pid = new_player(con, f"Prn Kid {i}", gid=None, guardian_phone=PHONE)
+            for _ in range(rnd.randint(1, 5)):
+                _pkg(con, pid, rnd.randint(-150, 8), sessions=rnd.choice([1, 2, 4, 8, 12, 24]))
+            if i % 7 == 0:
+                db.freeze_player(con, pid, on=iso(rnd.randint(-60, -5)), until=iso(rnd.randint(-4, 10)))
+        con.close()
+    pages = {}
+    orig = fr._cannot_outlive
+    try:
+        for label, fn in (("with", orig), ("without", lambda a, b: False)):
+            fr._cannot_outlive = fn
+            pages[label] = {t: _tab(am, t) for t in ("active", "due")}
+    finally:
+        fr._cannot_outlive = orig
+    check(pages["with"] == pages["without"], "shortcut changes nothing on the active and due lists")
+    check(all(pages["with"][t].count("Prn Kid") > 5 for t in ("active", "due")), "both lists have players (the comparison means something)")
+    return "GATE_RENEWALS_PRUNE_OK"
+
+
 if __name__ == "__main__":
-    main({"lists": gate_lists, "wolves": gate_wolves, "nowrite": gate_nowrite, "perf": gate_perf})
+    main({"lists": gate_lists, "wolves": gate_wolves, "nowrite": gate_nowrite, "perf": gate_perf, "prune": gate_prune})

@@ -66,6 +66,16 @@ def compute(con, host, lang="en", today=None, settings=None):
             db.read_cache_end()
 
 
+def _cannot_outlive(newer, older):
+    """True when the older package cannot still be running after the newer one has ended.
+    Both count real sessions from their own start on one shared calendar (same player, same closed days
+    and freezes), so an older package outlasts a newer one only with MORE sessions. Saves computing every
+    old package of every lapsed player. (Not valid with legacy paused days, so those are always computed.)"""
+    paused = lambda s: "paused_days" in s.keys() and (s["paused_days"] or 0)
+    return (int(older["sessions_total"] or 0) <= int(newer["sessions_total"] or 0)
+            and not paused(older) and not paused(newer))
+
+
 def _compute(con, host, lang, today, settings):
     today = today or date.today()
     st = settings or db.get_settings()
@@ -76,6 +86,7 @@ def _compute(con, host, lang, today, settings):
                          "ORDER BY player_id, start_date DESC, id DESC", (since, since)).fetchall():
         subs.setdefault(s["player_id"], []).append(s)
     groups, names = db._groups_map(con), _names(con, lang)
+    private = db.academy_info()["model"] == "private"        # make-ups can move a package's end: no shortcut there
     active, due = [], []
     for p in people:
         mine = subs.get(p["id"])
@@ -88,8 +99,11 @@ def _compute(con, host, lang, today, settings):
         prog = db.sub_progress(con, latest, st)
         if latest["start_date"] > today.isoformat() or not prog["active"]:
             # one waits to start, or a newer drop-in already ended: show the package running now
+            ended = latest["start_date"] <= today.isoformat() and prog["dates"] and not private
             for older in mine[1:]:
                 if older["start_date"] <= today.isoformat():
+                    if ended and _cannot_outlive(latest, older):
+                        continue
                     running = db.sub_progress(con, older, st)
                     if running["active"]:
                         latest, prog = older, running

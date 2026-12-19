@@ -177,7 +177,7 @@ def gate_rules():
             con = db.get_db()
             _absent(con, pid, dates[1])
             ops.keep_deducted(con, pid, dates[1].isoformat())
-            check(not any(a["d"] == dates[1].isoformat() for a in ops.pending_absences(con)), "decided")
+            check(not any(a["pid"] == pid and a["d"] == dates[1].isoformat() for a in ops.pending_absences(con)), "decided")
             con.close()
     return "GATE_RULES_OK"
 
