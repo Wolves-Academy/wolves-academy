@@ -2455,19 +2455,62 @@ def import_template():
                      mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 
+def _import_flow(kind):
+    """Upload -> preview (writes nothing) -> Confirm -> save. Always into the academy you are logged into."""
+    import base64
+    lang = current_lang()
+    t = lambda k, **kw: translate(lang, k, **kw)
+    done = lambda msg, back="/players": render_template("import_result.html", msg=msg, back=back)
+    back = "/players" if kind == "players" else "/groups"
+    if request.form.get("blob"):           # second step: the preview carries the file with it
+        if request.form.get("academy") != db.current_academy():
+            return done(t("imp_wrong_academy"), back)
+        raw, fname = base64.b64decode(request.form["blob"]), request.form.get("fname", "")
+    else:
+        file = request.files.get("file")
+        if not file:
+            return redirect(back)
+        raw, fname = file.read(), file.filename
+    if len(raw) > 2_500_000:
+        return done(t("imp_toobig"), back)
+    con = db.get_db()
+    try:
+        if kind == "players":
+            guess = db.suggest_group if db.academy_info()["model"] == "group" else None
+            plan = excel_io.plan_players(con, io.BytesIO(raw), fname, guess)
+        else:
+            plan = excel_io.plan_groups(con, io.BytesIO(raw), fname)
+        if not plan["rows"] and not plan["skipped"]:
+            return done(t("imp_empty"), back)
+        if request.form.get("confirm"):
+            if kind == "players":
+                n, g = excel_io.commit_players(con, plan)
+                left = sum(1 for r in plan["rows"] if r["status"] == "left")
+                msg = t("imp_done", i=n, l=left, g=g, s=len(plan["skipped"]))
+            else:
+                msg = t("imp_done_groups", i=excel_io.commit_groups(con, plan), s=len(plan["skipped"]))
+            return done(msg, back)
+        academy = db.academy_info()
+        return render_template("import_preview.html", plan=plan, kind=kind, back=back,
+                               acad_slug=db.current_academy(), academy_name=academy["name_ar" if lang == "ar" else "name_en"],
+                               blob=base64.b64encode(raw).decode(), fname=fname,
+                               left=sum(1 for r in plan["rows"] if r.get("status") == "left"))
+    except Exception as e:
+        return done(t("imp_failed", e=f"{type(e).__name__}: {str(e)[:120]}"), back)
+    finally:
+        con.close()
+
+
 @app.route("/import/players", methods=["POST"])
 @require_role("admin")
 def import_players():
-    file = request.files.get("file")
-    if not file:
-        return redirect(url_for("players_page"))
-    con = db.get_db()
-    imported, skipped, errors = excel_io.import_players(con, file, db.suggest_group, filename=file.filename)
-    con.close()
-    msg = translate(current_lang(), "import_msg", i=imported, s=skipped)
-    if errors:
-        msg += " " + translate(current_lang(), "import_errors") + " | ".join(errors[:5])
-    return render_template("import_result.html", msg=msg)
+    return _import_flow("players")
+
+
+@app.route("/import/groups", methods=["POST"])
+@require_role("admin")
+def import_groups():
+    return _import_flow("groups")
 
 
 # ---------------- QR / connection info ----------------

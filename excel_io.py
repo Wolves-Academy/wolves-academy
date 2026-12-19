@@ -4,7 +4,7 @@ import csv
 import io
 import os
 import re
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Alignment, Font, PatternFill
@@ -153,15 +153,27 @@ def players_template():
     return buf.read()
 
 
+_MONTHS = {m: i for i, m in enumerate(("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"), 1)}
+_EXACT = {"/": "gender", "in/out": "status", "status": "status", "الحالة": "status"}
+_OUT = ("out", "left", "خارج", "مغادر", "منسحب")
+_IN = ("", "in", "active", "داخل", "مستمر")
+
+
+def _clean(s):
+    return " ".join(str(s if s is not None else "").split())
+
+
 def _field_for(header):
     """Which player field a header cell means (English or Arabic), or None."""
-    h = (header or "").strip().lower()
+    h = _clean(header).lower()
+    if h in _EXACT:
+        return _EXACT[h]
     phone = any(k in h for k in ("phone", "mobile", "هاتف", "موبايل", "رقم"))
     if any(k in h for k in ("mother", "الأم", "الام", "parent 2")):
         return "parent2_phone" if phone else "parent2_name"
-    if any(k in h for k in ("father", "guardian", "parent", "الأب", "الاب", "ولي")):
+    if any(k in h for k in ("father", "guardian", "parent", "family", "الأب", "الاب", "ولي", "عائل")):
         return "guardian_phone" if phone else "guardian_name"
-    for field, keys in (("school", ("school", "مدرس")), ("birth", ("birth", "dob", "ميلاد")),
+    for field, keys in (("school", ("school", "مدرس")), ("birth", ("birth", "dob", "brdy", "bday", "ميلاد")),
                         ("age", ("age", "العمر")), ("gender", ("gender", "sex", "الجنس")),
                         ("group", ("group", "مجموع")), ("notes", ("note", "ملاحظ"))):
         if any(k in h for k in keys):
@@ -194,17 +206,42 @@ def _phone(v):
     return "0" + m.group(1) if m else v
 
 
+def _ymd(y, mo, d):
+    try:
+        return date(y, mo, d).isoformat()
+    except ValueError:
+        return ""
+
+
+def _year(s):
+    y = int(s)
+    return y if len(s) == 4 else y + (2000 if y <= date.today().year % 100 else 1900)
+
+
 def _date(v):
-    """YYYY-MM-DD, or DD/MM/YYYY (D/M/YYYY, dashes or dots too) as written in Jordan."""
-    v = (v or "").strip()[:10]
-    m = re.fullmatch(r"(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})", v)
+    """YYYY-MM-DD from an ISO date, an Excel serial, D/M/YYYY (as written in Jordan), M/D/YY (the
+    academy sheet's "BRDY MM/DD/YY"), or 25-Apr-13 / 25 April 2013. '' when unreadable."""
+    v = _clean(v)
+    if re.fullmatch(r"\d{5}(\.0)?", v):     # a General-formatted Excel cell holds the day number
+        n = int(float(v))
+        return (date(1899, 12, 30) + timedelta(days=n)).isoformat() if 10000 < n < 60000 else ""
+    m = re.fullmatch(r"(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T].*)?", v)
     if m:
-        d, mo, y = (int(x) for x in m.groups())
-        try:
-            return date(y, mo, d).isoformat()
-        except ValueError:
-            return ""
-    return v if re.fullmatch(r"\d{4}-\d{2}-\d{2}", v) else ""
+        return _ymd(*(int(x) for x in m.groups()))
+    m = re.fullmatch(r"(\d{1,2})[/.-](\d{1,2})[/.-](\d{4}|\d{2})", v)
+    if m:
+        a, b, y = int(m[1]), int(m[2]), _year(m[3])
+        for d, mo in ((a, b), (b, a)) if len(m[3]) == 4 else ((b, a), (a, b)):   # (day, month)
+            if _ymd(y, mo, d):
+                return _ymd(y, mo, d)
+        return ""
+    m = re.fullmatch(r"(\d{1,2})[ /.-]+([A-Za-z]{3,9})\.?[ /.,-]+(\d{4}|\d{2})", v)
+    if m and m[2][:3].lower() in _MONTHS:
+        return _ymd(_year(m[3]), _MONTHS[m[2][:3].lower()], int(m[1]))
+    m = re.fullmatch(r"([A-Za-z]{3,9})\.?[ /.-]+(\d{1,2}),?[ /.-]+(\d{4}|\d{2})", v)
+    if m and m[1][:3].lower() in _MONTHS:
+        return _ymd(_year(m[3]), _MONTHS[m[1][:3].lower()], int(m[2]))
+    return ""
 
 
 def _norm_cell(v):
@@ -213,113 +250,231 @@ def _norm_cell(v):
     return str(v).strip() if v is not None else ""
 
 
-def _rows_from_xlsx(file_stream):
-    wb = load_workbook(file_stream, data_only=True)
-    ws = wb.active
-    for row in ws.iter_rows(values_only=True):
-        if row and any(c is not None and str(c).strip() for c in row):
-            yield [_norm_cell(c) for c in row]
-
-
-def _rows_from_delimited(file_stream, delimiter):
-    raw = file_stream.read()
-    if isinstance(raw, bytes):
-        # handle a UTF-8 BOM from Excel-exported CSVs
-        raw = raw.decode("utf-8-sig", errors="replace")
-    lines = [ln for ln in raw.splitlines() if ln.strip()]
-    for r in csv.reader(lines, delimiter=delimiter):
-        if r and any(c.strip() for c in r):
-            yield [c.strip() for c in r]
-
-
-def _rows_from_txt(file_stream):
-    raw = file_stream.read()
-    if isinstance(raw, bytes):
-        raw = raw.decode("utf-8-sig", errors="replace")
-    for ln in raw.splitlines():
-        name = ln.strip()
-        if name:
-            yield [name]
-
-
-def import_players(con, file_storage, suggest_group_fn, filename=None):
-    """Bulk-load players from .xlsx / .csv / .tsv / .txt.
-
-    Columns are matched by their header (English or Arabic), in any order: name,
-    birth date or age, gender, school, player phone, father name/phone, mother
-    name/phone, group, notes. Files without a header row use DEFAULT_COLS.
-    TXT imports names only. Returns (imported, skipped, errors).
-    """
+def _read_rows(file_storage, filename, meta):
+    """[(row number in the file, [cells])] from .xlsx / .csv / .tsv / .txt. Blank rows are dropped.
+    meta gets the sheet read and the sheets left unread."""
     filename = (filename or getattr(file_storage, "filename", "") or "").lower()
     stream = getattr(file_storage, "stream", file_storage)
-
-    # sniff the leading bytes so a raw BytesIO (no filename) is still detected
     magic = b""
-    try:
+    try:   # sniff the leading bytes so a raw BytesIO (no filename) is still detected
         pos = stream.tell()
         head = stream.read(4)
         stream.seek(pos)
         magic = head if isinstance(head, bytes) else head.encode("utf-8", "replace")
     except Exception:
         pass
-    is_xlsx = filename.endswith(".xlsx") or magic[:2] == b"PK"
-
-    if is_xlsx:
-        row_iter = _rows_from_xlsx(stream)
-    elif filename.endswith(".tsv"):
-        row_iter = _rows_from_delimited(stream, "\t")
-    elif filename.endswith(".txt"):
-        row_iter = _rows_from_txt(stream)
+    if filename.endswith(".xlsx") or magic[:2] == b"PK":
+        wb = load_workbook(stream, data_only=True)
+        ws = wb.active
+        meta["sheet"] = ws.title
+        meta["other_sheets"] = [s for s in wb.sheetnames if s != ws.title]
+        raw = [[_norm_cell(c) for c in r] for r in ws.iter_rows(values_only=True)]
     else:
-        # csv (default for anything text-like, incl. unknown/no extension)
-        row_iter = _rows_from_delimited(stream, ",")
+        text = stream.read()
+        if isinstance(text, bytes):
+            text = text.decode("utf-8-sig", errors="replace")   # Excel's CSV adds a BOM
+        if filename.endswith(".txt"):
+            raw = [[ln.strip()] for ln in text.splitlines()]
+        else:
+            raw = [[c.strip() for c in r] for r in csv.reader(
+                io.StringIO(text), delimiter="\t" if filename.endswith(".tsv") else ",")]
+    return [(n, r) for n, r in enumerate(raw, start=1) if any(c.strip() for c in r)]
 
-    imported, skipped, errors = 0, 0, []
-    groups = {}
+
+def _academy_groups(con):
+    """{normalised name: id} for every group of the current academy, Arabic and English names."""
+    out = {}
     for r in con.execute("SELECT id, name_ar, name_en FROM groups").fetchall():
-        groups[(r["name_ar"] or "").strip()] = r["id"]
-        groups[(r["name_en"] or "").strip().lower()] = r["id"]
+        for nm in (r["name_ar"], r["name_en"]):
+            if _clean(nm):
+                out[_clean(nm).lower()] = r["id"]
+    return out
 
-    cols = None
-    for i, row in enumerate(row_iter, start=1):
-        if cols is None:
-            cols = _header_map(row)
-            if cols:
-                continue  # header row
-            cols = {f: n for n, f in enumerate(DEFAULT_COLS)}
-        g = lambda f: (row[cols[f]].strip() if f in cols and len(row) > cols[f] and row[cols[f]] else "")
-        name = " ".join(g("name").split())
-        if not name or any(EXAMPLE_MARK in c for c in row):
+
+def plan_players(con, file_storage, filename=None, guess=None):
+    """Read a players file and say what an import WOULD do. Writes nothing.
+
+    Columns are matched by header (English or Arabic), in any order; columns we have no field
+    for are kept in the notes as "Header: value". A group named in the file that does not exist
+    yet is created, never guessed; a blank group is guessed from age only when `guess` is given.
+    """
+    from database import norm_name
+    meta = {"sheet": "", "other_sheets": []}
+    rows = _read_rows(file_storage, filename, meta)
+    cols, header, extras = None, None, []
+    for i, (_, r) in enumerate(rows[:6]):
+        cols = _header_map(r)
+        if cols:
+            header, rows = r, rows[i + 1:]
+            break
+    if not cols:
+        cols = {f: n for n, f in enumerate(DEFAULT_COLS)}
+    if header:
+        extras = [(i, _clean(c)) for i, c in enumerate(header) if _clean(c) and i not in cols.values()]
+    colmap = [(_clean(header[i]), f) for f, i in cols.items()] if header else []
+    gmap = _academy_groups(con)
+    names = {norm_name(r["full_name"]) for r in con.execute("SELECT full_name FROM players WHERE status!='left'").fetchall()}
+    plan = {"sheet": meta["sheet"], "other_sheets": meta["other_sheets"], "colmap": colmap,
+            "extras": [lbl for _, lbl in extras], "rows": [], "skipped": [], "warnings": [],
+            "new_groups": {}, "n_nogroup": 0, "n_nogender": 0}
+    warn = lambda n, name, msg: plan["warnings"].append((n, name, msg))
+    for n, row in rows:
+        g = lambda f: (row[cols[f]].strip() if f in cols and len(row) > cols[f] else "")
+        name = _clean(g("name"))
+        if any(EXAMPLE_MARK in c for c in row):
             continue
-        try:
-            birth = _date(g("birth"))
-            age = g("age").split(".")[0]
-            if not birth and age.isdigit():
-                birth = f"{date.today().year - int(age)}-01-01"
-            gd = g("gender").upper()
-            gender = "F" if gd.startswith("F") or "أنثى" in gd or "بنت" in gd else "M"
-            grp_name = g("group")
-            group_id = groups.get(grp_name) or groups.get(grp_name.lower()) or suggest_group_fn(con, birth, gender)
-            if __import__("database").find_duplicate_player(con, name):
-                skipped += 1
-                continue
-            parts = name.split()
-            first = parts[0] if parts else ""
-            last = parts[-1] if len(parts) > 1 else ""
-            middle = " ".join(parts[1:-1])
+        if not name:
+            warn(n, "", "no name, row skipped")
+            continue
+        key = norm_name(name)
+        if key in names:
+            plan["skipped"].append((n, name))
+            continue
+        raw_birth = g("birth")
+        birth = _date(raw_birth)
+        age = g("age").split(".")[0]
+        if raw_birth and not birth:
+            warn(n, name, f"birth date '{raw_birth}' not understood")
+        if not birth and age.isdigit():
+            birth = f"{date.today().year - int(age)}-01-01"
+        gd = g("gender").upper()
+        if gd.startswith("F") or any(k in gd for k in ("أنثى", "انثى", "بنت")):
+            gender = "F"
+        else:
+            gender = "M"
+            if not gd.startswith("M") and "ذكر" not in gd:
+                plan["n_nogender"] += 1
+        st = _clean(g("status")).lower()
+        status = "left" if st in _OUT else "active"
+        if st not in _OUT and st not in _IN:
+            warn(n, name, f"IN/OUT '{g('status')}' not understood, saved as active")
+        phones = {f: _phone(g(f)) for f in ("phone", "guardian_phone", "parent2_phone")}
+        for f, p in phones.items():
+            if p and not re.fullmatch(r"07\d{8}", p):
+                warn(n, name, f"phone '{p}' is not a Jordan mobile, kept as written")
+        gname, group_id, group_new = _clean(g("group")), None, ""
+        if gname:
+            gk = gname.lower()
+            group_id = gmap.get(gk)
+            if group_id is None:
+                group_new = gk
+                plan["new_groups"].setdefault(gk, gname)
+        else:
+            plan["n_nogroup"] += 1
+            if guess:
+                group_id = guess(con, birth, gender)
+        notes = " | ".join(([g("notes")] if g("notes") else []) +
+                           [f"{lbl}: {row[i].strip()}" for i, lbl in extras if i < len(row) and row[i].strip()])
+        parts = name.split()
+        plan["rows"].append({
+            "n": n, "name": name, "first": parts[0], "middle": " ".join(parts[1:-1]),
+            "last": parts[-1] if len(parts) > 1 else "", "birth": birth, "gender": gender,
+            "school": g("school"), "phone": phones["phone"], "guardian_name": g("guardian_name"),
+            "guardian_phone": phones["guardian_phone"], "parent2_name": g("parent2_name"),
+            "parent2_phone": phones["parent2_phone"], "group_id": group_id, "group_new": group_new,
+            "notes": notes, "status": status, "group_label": gname})
+        if status != "left":
+            names.add(key)
+    return plan
+
+
+def commit_players(con, plan):
+    """Save a plan: its new groups, then its players, all or nothing. -> (players, groups created)."""
+    try:
+        made = {}
+        for gk, gname in plan["new_groups"].items():
+            made[gk] = con.execute("INSERT INTO groups (name_ar,name_en) VALUES (?,?)", (gname, gname)).lastrowid
+        for r in plan["rows"]:
             con.execute(
                 "INSERT INTO players (full_name,first_name,middle_name,last_name,birth_date,gender,school,phone,"
                 "guardian_name,guardian_phone,parent2_name,parent2_phone,group_id,join_date,notes,status) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'active')",
-                (name, first, middle, last, birth, gender, g("school"), _phone(g("phone")),
-                 g("guardian_name"), _phone(g("guardian_phone")), g("parent2_name"), _phone(g("parent2_phone")),
-                 group_id, date.today().isoformat(), g("notes")),
-            )
-            imported += 1
-        except Exception as e:
-            errors.append(f"row {i}: {e}")
-    con.commit()
-    return imported, skipped, errors
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (r["name"], r["first"], r["middle"], r["last"], r["birth"], r["gender"], r["school"], r["phone"],
+                 r["guardian_name"], r["guardian_phone"], r["parent2_name"], r["parent2_phone"],
+                 r["group_id"] or made.get(r["group_new"]), date.today().isoformat(), r["notes"], r["status"]))
+        con.commit()
+    except Exception:
+        con.rollback()
+        raise
+    return len(plan["rows"]), len(made)
+
+
+def import_players(con, file_storage, suggest_group_fn=None, filename=None):
+    """Plan + save in one go. Returns (imported, skipped, errors)."""
+    plan = plan_players(con, file_storage, filename, guess=suggest_group_fn)
+    imported, _ = commit_players(con, plan)
+    return imported, len(plan["skipped"]), []
+
+
+_GROUP_KEYS = (("min_age", ("min", "من عمر", "أدنى", "ادنى")), ("max_age", ("max", "إلى عمر", "الى عمر", "أقصى", "اقصى")),
+               ("gender", ("gender", "sex", "الجنس")), ("days", ("day", "أيام", "ايام")),
+               ("time", ("time", "وقت", "موعد")), ("link", ("link", "whatsapp", "واتس", "رابط")),
+               ("name", ("name", "group", "اسم", "مجموع", "team", "فريق", "فئة")))
+
+
+def _group_field(header):
+    h = _clean(header).lower()
+    for f, keys in _GROUP_KEYS:
+        if any(k in h for k in keys):
+            return f
+    return None
+
+
+def plan_groups(con, file_storage, filename=None):
+    """Read a groups file: name required, everything else optional, existing names skipped."""
+    meta = {"sheet": "", "other_sheets": []}
+    rows = _read_rows(file_storage, filename, meta)
+    cols = {}
+    for i, (_, r) in enumerate(rows[:6]):
+        for j, c in enumerate(r):
+            f = _group_field(c)
+            if f and f not in cols:
+                cols[f] = j
+        if "name" in cols:
+            header, rows = r, rows[i + 1:]
+            break
+        cols = {}
+    else:
+        header, cols = None, {"name": 0}   # a plain list of names
+    existing = _academy_groups(con)
+    plan = {"sheet": meta["sheet"], "other_sheets": meta["other_sheets"],
+            "colmap": [(_clean(header[i]), f) for f, i in cols.items()] if header else [],
+            "extras": [], "rows": [], "skipped": [], "warnings": []}
+    for n, row in rows:
+        g = lambda f: (row[cols[f]].strip() if f in cols and len(row) > cols[f] else "")
+        name = _clean(g("name"))
+        if not name:
+            plan["warnings"].append((n, "", "no name, row skipped"))
+            continue
+        if name.lower() in existing:
+            plan["skipped"].append((n, name))
+            continue
+        existing[name.lower()] = 0
+        ages = []
+        for f, dflt in (("min_age", 0), ("max_age", 99)):
+            v = g(f).split(".")[0]
+            if v and not v.isdigit():
+                plan["warnings"].append((n, name, f"age '{g(f)}' not understood, using {dflt}"))
+            ages.append(int(v) if v.isdigit() else dflt)
+        gd = g("gender").upper()
+        gender = "F" if gd.startswith("F") or "إناث" in gd or "بنات" in gd else \
+                 "M" if gd.startswith("M") or "ذكور" in gd or "أولاد" in gd else "mixed"
+        plan["rows"].append({"n": n, "name": name, "min_age": ages[0], "max_age": ages[1], "gender": gender,
+                             "days": g("days") or "Sun/Tue/Thu", "time": g("time"), "link": g("link")})
+    return plan
+
+
+def commit_groups(con, plan):
+    try:
+        for r in plan["rows"]:
+            con.execute("INSERT INTO groups (name_ar,name_en,min_age,max_age,gender,schedule_days,time_slot,wa_link) "
+                        "VALUES (?,?,?,?,?,?,?,?)",
+                        (r["name"], r["name"], r["min_age"], r["max_age"], r["gender"], r["days"], r["time"], r["link"]))
+        con.commit()
+    except Exception:
+        con.rollback()
+        raise
+    return len(plan["rows"])
 
 
 def weekly_auto_export(con, exports_dir):

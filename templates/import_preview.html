@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block title %}{{ t('imp_preview') }}{% endblock %}
+{% block content %}
+{% set pl = kind == 'players' %}
+<section class="sheet max-w-[720px] mx-auto mt-6 fade-in">
+  <div class="sheet-hd"><span class="text-accent">{{ icon('upload','w-4 h-4') }}</span>
+    <h1 class="h-sec">{{ t('imp_preview') }}</h1></div>
+  <div class="sheet-bd grid gap-4 text-[14px]">
+    <div class="sub">{{ t('imp_into') }} <b>{{ academy_name }}</b>
+      · {{ fname }}{% if plan.sheet %} · {{ t('imp_sheet') }}: {{ plan.sheet }}{% endif %}</div>
+    {% if plan.other_sheets %}<div class="text-warn">{{ t('imp_other_sheets', n=plan.other_sheets|length, names=plan.other_sheets|join(', ')) }}</div>{% endif %}
+
+    <div class="grid grid-cols-2 gap-x-6 gap-y-1 num">
+      {% if pl %}
+      <span>{{ t('imp_n_players') }}</span><b>{{ plan.rows|length - left }}</b>
+      {% if left %}<span>{{ t('imp_n_left') }}</span><b>{{ left }}</b>{% endif %}
+      {% if plan.new_groups %}<span>{{ t('imp_n_newgroups') }}</span><b>{{ plan.new_groups|length }}</b>{% endif %}
+      {% if plan.n_nogroup %}<span>{{ t('imp_n_nogroup') }}</span><b>{{ plan.n_nogroup }}</b>{% endif %}
+      {% if plan.n_nogender %}<span>{{ t('imp_n_nogender') }}</span><b>{{ plan.n_nogender }}</b>{% endif %}
+      {% else %}
+      <span>{{ t('imp_n_groups') }}</span><b>{{ plan.rows|length }}</b>
+      {% endif %}
+      {% if plan.skipped %}<span>{{ t('imp_n_skipped') }}</span><b>{{ plan.skipped|length }}</b>{% endif %}
+    </div>
+
+    {% if plan.new_groups %}<div><div class="label mb-1">{{ t('imp_newgroups_list') }}</div>{{ plan.new_groups.values()|join(' · ') }}</div>{% endif %}
+
+    {% if plan.colmap %}
+    <div><div class="label mb-1">{{ t('imp_cols') }}</div>
+      <div class="grid grid-cols-2 gap-x-6 gap-y-0.5 text-[13px]">
+        {% for h, f in plan.colmap %}<span dir="auto">{{ h }}</span><span class="text-dim">{{ t('imp_f_' ~ f) }}</span>{% endfor %}
+        {% for h in plan.extras %}<span dir="auto">{{ h }}</span><span class="text-dim">{{ t('imp_f_extra', h=h) }}</span>{% endfor %}
+      </div></div>
+    {% endif %}
+
+    {% if plan.rows %}
+    <div><div class="label mb-1">{{ t('imp_sample') }}</div>
+      <div class="overflow-x-auto"><table class="w-full text-[13px]">
+        <thead><tr class="label"><th class="px-2 py-1 text-start">#</th><th class="px-2 py-1 text-start">{{ t('imp_f_name') }}</th>
+          {% if pl %}<th class="px-2 py-1 text-start">{{ t('imp_f_birth') }}</th><th class="px-2 py-1 text-start">{{ t('imp_f_gender') }}</th>
+          <th class="px-2 py-1 text-start">{{ t('imp_f_group') }}</th><th class="px-2 py-1 text-start">{{ t('imp_f_status') }}</th>
+          {% else %}<th class="px-2 py-1 text-start">{{ t('imp_f_min_age') }}</th><th class="px-2 py-1 text-start">{{ t('imp_f_max_age') }}</th>{% endif %}</tr></thead>
+        <tbody>{% for r in plan.rows[:8] %}<tr>
+          <td class="px-2 py-1 num">{{ r.n }}</td><td class="px-2 py-1" dir="auto">{{ r.name }}</td>
+          {% if pl %}<td class="px-2 py-1 num">{{ r.birth or '-' }}</td><td class="px-2 py-1">{{ r.gender }}</td>
+          <td class="px-2 py-1" dir="auto">{{ r.group_label or '-' }}</td>
+          <td class="px-2 py-1">{{ t('imp_st_' ~ r.status) }}</td>
+          {% else %}<td class="px-2 py-1 num">{{ r.min_age }}</td><td class="px-2 py-1 num">{{ r.max_age }}</td>{% endif %}</tr>{% endfor %}</tbody>
+      </table></div></div>
+    {% endif %}
+
+    {% if plan.skipped %}
+    <details><summary class="cursor-pointer text-dim">{{ t('imp_skipped_list', n=plan.skipped|length) }}</summary>
+      <div class="mt-1 text-[13px]" dir="auto">{% for n, nm in plan.skipped[:40] %}{{ nm }} ({{ n }}){{ ' · ' if not loop.last }}{% endfor %}
+        {% if plan.skipped|length > 40 %}... +{{ plan.skipped|length - 40 }}{% endif %}</div></details>
+    {% endif %}
+
+    {% if plan.warnings %}
+    <div><div class="label mb-1 text-warn">{{ t('imp_warnings', n=plan.warnings|length) }}</div>
+      <ul class="text-[13px] grid gap-0.5">{% for n, nm, msg in plan.warnings[:30] %}<li dir="auto"><span class="num">{{ n }}</span> {{ nm }} {{ msg }}</li>{% endfor %}</ul>
+      {% if plan.warnings|length > 30 %}<div class="sub">... +{{ plan.warnings|length - 30 }}</div>{% endif %}</div>
+    {% endif %}
+  </div>
+  <form method="post" action="/import/{{ kind }}" class="sheet-ft flex gap-2">
+    <input type="hidden" name="blob" value="{{ blob }}"><input type="hidden" name="fname" value="{{ fname }}">
+    <input type="hidden" name="academy" value="{{ acad_slug }}"><input type="hidden" name="confirm" value="1">
+    <a href="{{ back }}" class="btn btn-line btn-sm">{{ t('cancel') }}</a>
+    <button class="btn btn-ink btn-sm ms-auto" {% if not plan.rows %}disabled{% endif %}>{{ t('imp_confirm') }}</button>
+  </form>
+</section>
+{% endblock %}

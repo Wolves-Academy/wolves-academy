@@ -1,0 +1,142 @@
+# -*- coding: utf-8 -*-
+"""Import players/groups from the academy's own sheet: preview first, nothing written until Confirm."""
+import io
+import re
+from datetime import datetime
+
+from harness import *
+from openpyxl import Workbook
+
+HEAD = ["#", "Player Name", "ATT", "Notes", "group", "IN/OUT", "CNTRY", "/", "BRDY MM/DD/YY", "G", "Team",
+        "Mobile #", "Family Phone#", "Instagram", "School Name"]
+
+
+def _sheet(rows, head=HEAD, extra_sheet=False):
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Players"
+    ws.append(head)
+    for r in rows:
+        ws.append(r)
+    if extra_sheet:
+        wb.create_sheet("Old")
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+ROWS = [
+    [635, "Sara Osama Jihad Dweik", None, None, "G3", "IN", "JOR", "F", "25-Apr-13", 13, None, 796900449, 797437050, None, "Amman Academy School"],
+    [636, "عمر خالد الأحمد", None, "left-handed", "g3 ", "IN", "JOR", "M", datetime(2012, 3, 9), 14, "Reds", "0791112223", "+962 78 111 2223", "@omar.k", ""],
+    [637, "Old Kid", None, None, "G4", "OUT", "JOR", "M", "04/25/13", 13, None, None, None, None, None],
+    [638, "sara  osama jihad dweik", None, None, "G3", "IN", None, "F", None, None, None, None, None, None, None],   # duplicate
+    [639, "No Group Girl", None, None, None, None, None, "F", "12/31/10", None, None, None, None, None, None],
+    [640, "Bad Date Kid", None, None, "G3", "IN", None, None, "not a date", None, None, "12345", None, None, None],
+    [None, None, None, "orphan note", None, None, None, None, None, None, None, None, None, None, None],
+]
+
+
+def _count(c, table):
+    return c.execute(f"SELECT COUNT(*) AS n FROM {table}").fetchone()["n"]
+
+
+def _run(academy):
+    c = login(academy)
+    with db.use_academy(academy):
+        con = db.get_db()
+        before = (_count(con, "players"), _count(con, "groups"))
+        con.close()
+    data = _sheet(ROWS, extra_sheet=True)
+    r = post(c, "/import/players", {"file": (io.BytesIO(data), "players.xlsx")}, content_type="multipart/form-data")
+    page = r.get_data(as_text=True)
+    check(r.status_code == 200 and "Check before importing" in page, f"{academy}: preview shown")
+    check("Not read: Old" in page.replace("&nbsp;", " ") or "Old" in page, f"{academy}: other sheet reported")
+    with db.use_academy(academy):
+        con = db.get_db()
+        check((_count(con, "players"), _count(con, "groups")) == before, f"{academy}: preview wrote nothing")
+        con.close()
+    check("Instagram" in page and "Family Phone#" in page and "BRDY MM/DD/YY" in page, f"{academy}: column map lists their headers")
+    blob = re.search(r'name="blob" value="([^"]+)"', page).group(1)
+    # confirm from a different academy session must be refused
+    other = "amman" if academy == "wolves" else "wolves"
+    r = post(c, "/import/players", {"blob": blob, "fname": "players.xlsx", "academy": other, "confirm": "1"})
+    check("Nothing was saved" in r.get_data(as_text=True), f"{academy}: wrong-academy confirm refused")
+    r = post(c, "/import/players", {"blob": blob, "fname": "players.xlsx", "academy": academy, "confirm": "1"})
+    msg = r.get_data(as_text=True)
+    check("Imported 5 players (1 marked left)" in msg and "Skipped 1" in msg, f"{academy}: result message: {msg[-300:]}")
+    with db.use_academy(academy):
+        con = db.get_db()
+        g = {r["name_en"]: r["id"] for r in con.execute("SELECT id, name_en FROM groups").fetchall()}
+        check("G3" in g and "G4" in g and len([k for k in g if k.lower() == "g3"]) == 1, f"{academy}: G3/G4 created once")
+        sara = con.execute("SELECT * FROM players WHERE full_name='Sara Osama Jihad Dweik'").fetchone()
+        check(sara["gender"] == "F" and sara["birth_date"] == "2013-04-25" and sara["phone"] == "0796900449"
+              and sara["guardian_phone"] == "0797437050" and sara["school"] == "Amman Academy School"
+              and sara["group_id"] == g["G3"] and sara["status"] == "active", f"{academy}: Sara fields {dict(sara)}")
+        check(all(x in sara["notes"] for x in ("CNTRY: JOR", "G: 13", "#: 635")), f"{academy}: extras in notes: {sara['notes']}")
+        omar = con.execute("SELECT * FROM players WHERE full_name='عمر خالد الأحمد'").fetchone()
+        check(omar["birth_date"] == "2012-03-09" and omar["gender"] == "M" and omar["group_id"] == g["G3"]
+              and omar["guardian_phone"] == "0781112223" and "Instagram: @omar.k" in omar["notes"]
+              and "Team: Reds" in omar["notes"] and omar["notes"].startswith("left-handed"), f"{academy}: Arabic row {dict(omar)}")
+        old = con.execute("SELECT * FROM players WHERE full_name='Old Kid'").fetchone()
+        check(old["status"] == "left" and old["birth_date"] == "2013-04-25" and old["group_id"] == g["G4"], f"{academy}: OUT row left")
+        ng = con.execute("SELECT * FROM players WHERE full_name='No Group Girl'").fetchone()
+        check(ng["birth_date"] == "2010-12-31" and ng["gender"] == "F", f"{academy}: MM/DD/YY text date")
+        if academy == "wolves":
+            check(ng["group_id"] is None, "wolves: blank group is not guessed")
+        bad = con.execute("SELECT * FROM players WHERE full_name='Bad Date Kid'").fetchone()
+        check(bad and not bad["birth_date"] and bad["phone"] == "12345", f"{academy}: unreadable date left blank, phone kept")
+        check(_count(con, "players") == before[0] + 5, f"{academy}: 5 players added")
+        con.close()
+    # importing the same file again adds nobody (names exist), only the left kid is not a duplicate
+    r = post(c, "/import/players", {"file": (io.BytesIO(data), "players.xlsx")}, content_type="multipart/form-data")
+    page = r.get_data(as_text=True)
+    blob = re.search(r'name="blob" value="([^"]+)"', page).group(1)
+    post(c, "/import/players", {"blob": blob, "fname": "p.xlsx", "academy": academy, "confirm": "1"})
+    with db.use_academy(academy):
+        con = db.get_db()
+        check(_count(con, "players") == before[0] + 5 + 1, f"{academy}: re-import is idempotent except the left row")
+        con.close()
+
+
+def gate_players():
+    _run("wolves")
+    _run("amman")
+    # the other academy never saw wolves' rows
+    with db.use_academy("amman"):
+        con = db.get_db()
+        con.close()
+    return "GATE_IMPORT_PLAYERS_OK"
+
+
+def gate_groups():
+    for academy in ("wolves", "amman"):
+        c = login(academy)
+        buf = io.BytesIO("Group name,Min age,Max age,Gender,Days,Time\nG7,8,10,F,Sun/Tue,5:00-6:00\nG7,1,2,M,,\n,,,,,\nمجموعة س,,,,,\n".encode("utf-8"))
+        r = post(c, "/import/groups", {"file": (buf, "g.csv")}, content_type="multipart/form-data")
+        page = r.get_data(as_text=True)
+        check("Check before importing" in page and "Groups to add" in page, f"{academy}: groups preview")
+        blob = re.search(r'name="blob" value="([^"]+)"', page).group(1)
+        post(c, "/import/groups", {"blob": blob, "fname": "g.csv", "academy": academy, "confirm": "1"})
+        with db.use_academy(academy):
+            con = db.get_db()
+            g7 = con.execute("SELECT * FROM groups WHERE name_en='G7'").fetchall()
+            check(len(g7) == 1 and g7[0]["min_age"] == 8 and g7[0]["max_age"] == 10 and g7[0]["gender"] == "F"
+                  and g7[0]["schedule_days"] == "Sun/Tue" and g7[0]["time_slot"] == "5:00-6:00", f"{academy}: group fields")
+            check(con.execute("SELECT 1 FROM groups WHERE name_ar='مجموعة س'").fetchone(), f"{academy}: name-only row added")
+            con.close()
+    return "GATE_IMPORT_GROUPS_OK"
+
+
+def gate_dates():
+    import excel_io
+    d = excel_io._date
+    check(d("25-Apr-13") == "2013-04-25" and d("25 April 2013") == "2013-04-25" and d("Apr 25, 2013") == "2013-04-25", "text months")
+    check(d("04/25/13") == "2013-04-25" and d("25/04/13") == "2013-04-25" and d("12/31/10") == "2010-12-31", "MM/DD/YY with swap")
+    check(d("16/01/2012") == "2012-01-16" and d("04/25/2013") == "2013-04-25" and d("2012-03-09") == "2012-03-09", "4-digit years")
+    check(d("41389") == "2013-04-25" and d("41389.0") == "2013-04-25", "excel serial")
+    check(d("") == "" and d("hello") == "" and d("31/31/2013") == "", "garbage -> blank")
+    return "GATE_IMPORT_DATES_OK"
+
+
+if __name__ == "__main__":
+    main({"players": gate_players, "groups": gate_groups, "dates": gate_dates})

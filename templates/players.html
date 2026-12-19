@@ -135,6 +135,11 @@
         <input type="file" name="file" accept=".xlsx,.csv,.tsv,.txt" required class="text-sm flex-1 min-w-0 text-dim">
         <button class="btn btn-line btn-sm">{{ icon('upload','w-4 h-4') }}{{ t('import_btn') }}</button>
       </form>
+      <div class="sub text-faint mt-4 mb-2">{{ t('imp_groups_hint') }}</div>
+      <form method="post" action="/import/groups" enctype="multipart/form-data" class="flex gap-2 items-center flex-wrap">
+        <input type="file" name="file" accept=".xlsx,.csv,.tsv,.txt" required class="text-sm flex-1 min-w-0 text-dim">
+        <button class="btn btn-line btn-sm">{{ icon('upload','w-4 h-4') }}{{ t('imp_groups_btn') }}</button>
+      </form>
     </div>
   </details>
 </div>
