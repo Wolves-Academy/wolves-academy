@@ -74,7 +74,7 @@ def gate_sell():
         con = db.get_db(); n = con.execute("SELECT COUNT(*) c FROM subscriptions WHERE package_id IS NULL").fetchone()["c"]; con.close()
     check(n == 4, "bad package ids stored as none: %s" % n)
     # new player form
-    r = post(am, "/players/new", {"first_name": "New", "last_name": "Kid", "gender": "M", "create_sub": "1", "sub_price": "40",
+    r = post(am, "/players/new", {"first_name": "New", "middle_name": "A", "last_name": "Kid", "gender": "M", "create_sub": "1", "sub_price": "40",
                                   "sub_paid": "40", "sub_sessions": "12", "sub_start": iso(0), "sub_package": str(pk)})
     check(r.status_code == 302, "new player form saved")
     with db.use_academy("amman"):

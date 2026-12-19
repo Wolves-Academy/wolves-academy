@@ -181,8 +181,11 @@
         <summary class="sub font-semibold py-2 text-accent">{{ t('w_add_new_instead') }}</summary>
         <div class="space-y-3 pt-2">
           <p class="sub">{{ t('add_player_hint') }}</p>
-          <label class="field"><span class="label">{{ t('player_name') }}</span>
-            <input id="npName" type="text" autocomplete="off" class="inp"></label>
+          <div class="grid gap-3 sm:grid-cols-3">
+            <label class="field"><span class="label">{{ t('wp_first') }}<span class="text-bad" aria-hidden="true"> *</span></span><input id="npFirst" type="text" autocomplete="off" class="inp" required></label>
+            <label class="field"><span class="label">{{ t('wp_middle') }}<span class="text-bad" aria-hidden="true"> *</span></span><input id="npMiddle" type="text" autocomplete="off" class="inp" required></label>
+            <label class="field"><span class="label">{{ t('wp_last') }}<span class="text-bad" aria-hidden="true"> *</span></span><input id="npLast" type="text" autocomplete="off" class="inp" required></label>
+          </div>
           <label class="field"><span class="label">{{ t('guardian_wa_opt') }}</span>
             <input id="npPhone" type="tel" inputmode="tel" placeholder="07XXXXXXXX" class="inp num"></label>
           <div id="npError" class="hidden text-bad text-sm" role="alert"></div>
@@ -278,7 +281,7 @@ const CLOSED_G = new Set({{ (closed_groups or [])|tojson }});   // "date|groupId
 const GDAYS = {{ gdays|tojson }};   // groupId -> its own training days ([] = academy days)
 const I18N = {
   left: {{ t('left_badge')|tojson }}, leftShort: {{ t('c_left_short')|tojson }}, noSub: {{ t('no_sub_badge')|tojson }}, saveError: {{ t('save_error')|tojson }},
-  newBadge: {{ t('new_badge')|tojson }}, addPlayer: {{ t('add_player')|tojson }}, addFailed: {{ t('add_failed')|tojson }}, dup: {{ t('dup_player_short')|tojson }},
+  newBadge: {{ t('new_badge')|tojson }}, addPlayer: {{ t('add_player')|tojson }}, addFailed: {{ t('add_failed')|tojson }}, name3: {{ t('nm3_required')|tojson }}, dup: {{ t('dup_player_short')|tojson }},
   add: {{ t('add')|tojson }}, adding: {{ t('adding')|tojson }}, today: {{ t('today')|tojson }},
   yesterday: {{ t('yesterday')|tojson }}, tomorrow: {{ t('tomorrow')|tojson }}, notTraining: {{ t('not_training_day')|tojson }},
   markedOf: {{ t('marked_of')|tojson }}, closedDay: {{ t('c_closed_day')|tojson }}, frozenN: {{ t('c_frozen_n')|tojson }},
@@ -477,7 +480,7 @@ function copySummary(){
 
 let ALL = null;   // every current player, loaded once for the search
 async function openAdd(){
-  document.getElementById('npName').value=''; document.getElementById('npPhone').value='';
+  ['npFirst','npMiddle','npLast','npPhone'].forEach(i => document.getElementById(i).value='');
   document.getElementById('npError').classList.add('hidden');
   document.getElementById('newBox').open = false;
   document.getElementById('exSearch').value = '';
@@ -509,13 +512,13 @@ async function addExisting(pid, btn){
   closeSheet('addModal'); render();
 }
 async function submitAdd(){
-  const name = document.getElementById('npName').value.trim();
+  const [first_name, middle_name, last_name] = ['npFirst','npMiddle','npLast'].map(i => document.getElementById(i).value.trim());
   const phone = document.getElementById('npPhone').value.trim();
   const err = document.getElementById('npError'), btn = document.getElementById('npSubmit');
-  if (!name) { err.textContent = I18N.addFailed; err.classList.remove('hidden'); return; }
+  if (!first_name || !middle_name || !last_name) { err.textContent = I18N.name3; err.classList.remove('hidden'); return; }
   btn.disabled = true; btn.textContent = I18N.adding;
   const r = await fetch('/api/attendance/add-player', { method:'POST', headers:{'Content-Type':'application/json'},
-    body: JSON.stringify({name, guardian_phone: phone, group_id: groupSel.value}) });
+    body: JSON.stringify({first_name, middle_name, last_name, guardian_phone: phone, group_id: groupSel.value}) });
   btn.disabled = false; btn.textContent = I18N.add;
   if (!r.ok) { err.textContent = r.status === 409 ? I18N.dup : I18N.addFailed; err.classList.remove('hidden'); return; }
   const d = await r.json();

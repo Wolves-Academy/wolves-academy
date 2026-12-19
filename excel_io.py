@@ -360,7 +360,7 @@ def plan_players(con, file_storage, filename=None, guess=None):
         (left_names if r["status"] == "left" else names).add(norm_name(r["full_name"]))
     plan = {"sheet": meta["sheet"], "other_sheets": meta["other_sheets"], "colmap": colmap,
             "extras": [lbl for _, lbl in extras], "rows": [], "skipped": [], "warnings": [],
-            "new_groups": {}, "n_nogroup": 0, "n_nogender": 0}
+            "new_groups": {}, "n_nogroup": 0, "n_nogender": 0, "n_short": 0}
     warn = lambda n, name, msg: plan["warnings"].append((n, name, msg))
     if skipped_above:
         warn(1, "", f"{skipped_above} row(s) above the header were ignored")
@@ -418,6 +418,7 @@ def plan_players(con, file_storage, filename=None, guess=None):
         notes = " | ".join(([g("notes")] if g("notes") else []) +
                            [f"{lbl}: {row[i].strip()}" for i, lbl in extras if i < len(row) and row[i].strip()])
         parts = name.split()
+        plan["n_short"] += len(parts) < 3          # a count in the preview, not a rejection: real sheets have "Jana Dabbas"
         plan["rows"].append({
             "n": n, "name": name, "first": parts[0], "middle": " ".join(parts[1:-1]),
             "last": parts[-1] if len(parts) > 1 else "", "birth": birth, "gender": gender,

@@ -536,7 +536,7 @@ def gate_schedule():
     # new player in Weekend, also comes to group 1 on Tuesdays; trial box is unticked by default
     form = a.get("/players/new").get_data(as_text=True)
     check('name="trial_used" >' in form or 'name="trial_used">' in form, "free trial not pre-used on a new player")
-    a.post("/players/new", data={"first_name": "Sam", "last_name": "Ali", "group_id": str(wk["id"]),
+    a.post("/players/new", data={"first_name": "Sam", "middle_name": "A", "last_name": "Ali", "group_id": str(wk["id"]),
                                  "slot": [f"{wk['id']}:Saturday", f"{wk['id']}:Sunday", "1:Tuesday"],
                                  "status": "active"})
     p = con.execute("SELECT * FROM players WHERE first_name='Sam'").fetchone()
@@ -632,7 +632,7 @@ def gate_dupes():
     set_days(ALL7)
     a = admin()
     con = db.get_db()
-    base = {"first_name": "Dana", "last_name": "Khalil", "group_id": "1", "status": "active"}
+    base = {"first_name": "Dana", "middle_name": "Mo", "last_name": "Khalil", "group_id": "1", "status": "active"}
     r = a.post("/players/new", data=base)
     check(r.status_code == 302, "first save works")
     n = lambda: con.execute("SELECT COUNT(*) c FROM players WHERE lower(full_name) LIKE 'dana%khalil'").fetchone()["c"]
@@ -641,10 +641,10 @@ def gate_dupes():
     check(r.status_code == 200 and "already in the system" in r.get_data(as_text=True), "form refuses same name")
     r = a.post("/players/new", data={**base, "first_name": "  DANA ", "last_name": "khalil"})
     check(r.status_code == 200 and n() == 1, "case and spaces do not get around it")
-    r = a.post("/api/attendance/add-player", json={"name": "dana  KHALIL", "group_id": 1})
+    r = a.post("/api/attendance/add-player", json={"name": "dana  MO  KHALIL", "group_id": 1})
     check(r.status_code == 409 and r.get_json()["error"] == "duplicate", "quick add refuses it too")
     check(n() == 1, "still one Dana after every try")
-    r = a.post("/api/attendance/add-player", json={"name": "Someone New", "group_id": 1})
+    r = a.post("/api/attendance/add-player", json={"name": "Someone New Person", "group_id": 1})
     check(r.status_code == 200, "a different name is fine")
     pid = con.execute("SELECT id FROM players WHERE full_name LIKE 'Dana%'").fetchone()["id"]
     con.execute("UPDATE players SET status='left' WHERE id=?", (pid,)); con.commit()
@@ -702,21 +702,21 @@ def gate_tenancy():
     it = appmod.app.test_client()
     check(_login(it, "intake", "000000").status_code == 200, "wrong intake code refused")
     check(_login(it, "intake", "777777").status_code == 302, "intake login")
-    for slug, nm in (("amman", "Intake Amman"), ("wolves", "Intake Wolves")):
+    for slug, nm in (("amman", "Intake Amman Kid"), ("wolves", "Intake Wolves Kid")):
         r = it.post("/intake/add", data={"academy": slug, "kind": "trial", "full_name": nm, "phone": "0791234567",
                                          "source": "friend", "referred_by": "Wolves Kid"}, environ_base=REMOTE)
         check(r.status_code == 200 and r.get_json().get("ok"), f"intake add {slug}: {r.get_data(as_text=True)[:80]}")
-    r = it.post("/intake/add", data={"academy": "wolves", "full_name": "Intake Wolves", "phone": "0791234567"},
+    r = it.post("/intake/add", data={"academy": "wolves", "full_name": "Intake Wolves Kid", "phone": "0791234567"},
                 environ_base=REMOTE)
     check(r.status_code == 409, "intake duplicate refused")
-    check(it.post("/intake/add", data={"academy": "evil", "full_name": "Zed Zed", "phone": "0791234567"},
+    check(it.post("/intake/add", data={"academy": "evil", "full_name": "Zed Zed Zed", "phone": "0791234567"},
                   environ_base=REMOTE).status_code == 400, "intake unknown academy")
     with db.use_academy("wolves"):
         con = db.get_db()
-        row = con.execute("SELECT * FROM players WHERE full_name='Intake Wolves'").fetchone()
+        row = con.execute("SELECT * FROM players WHERE full_name='Intake Wolves Kid'").fetchone()
         check(row and row["status"] == "pending" and row["lead"] == "trial" and row["source"] == "friend"
               and row["referred_by_id"] == w_pid, "intake row fields + referral link")
-        check(not con.execute("SELECT 1 FROM players WHERE full_name='Intake Amman'").fetchone(), "no cross write")
+        check(not con.execute("SELECT 1 FROM players WHERE full_name='Intake Amman Kid'").fetchone(), "no cross write")
         con.close()
     for u in ("/dashboard", "/players", f"/players/{a_pid}", "/finance", "/settings", "/api/players/brief",
               "/payments", "/export/all", "/coaches", "/attendance", "/events"):

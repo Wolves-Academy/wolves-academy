@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "_icons.html" import icon %}
+{% from "_birth.html" import birth_picker with context %}
 {% block title %}{{ t('edit_player') if player else t('new_player_title') }}{% endblock %}
 {# value for a field: what was just typed (failed save) > saved player > default #}
 {% macro val(k, d='') %}{{ form.get(k) if form and form.get(k) is not none else (player[k] if player and player[k] is not none else d) }}{% endmacro %}
@@ -16,15 +17,15 @@
       <div class="sheet-hd"><h2 class="h-sec">{{ t('p_sec_player') }}</h2></div>
       <div class="sheet-bd grid gap-4 sm:grid-cols-2">
         <div class="sm:col-span-2 grid gap-4 sm:grid-cols-3">
-          <label class="field"><span class="label">{{ t('wp_first') }}</span>
+          <label class="field"><span class="label">{{ t('wp_first') }}<span class="text-bad" aria-hidden="true"> *</span></span>
             <input name="first_name" required value="{{ val('first_name') }}" class="inp" autocomplete="off"></label>
-          <label class="field"><span class="label">{{ t('wp_middle') }}</span>
-            <input name="middle_name" value="{{ val('middle_name') }}" class="inp" autocomplete="off"></label>
-          <label class="field"><span class="label">{{ t('wp_last') }}</span>
+          <label class="field"><span class="label">{{ t('wp_middle') }}{% if not player %}<span class="text-bad" aria-hidden="true"> *</span>{% endif %}</span>
+            <input name="middle_name" {% if not player %}required{% endif %} value="{{ val('middle_name') }}" class="inp" autocomplete="off"></label>
+          <label class="field"><span class="label">{{ t('wp_last') }}<span class="text-bad" aria-hidden="true"> *</span></span>
             <input name="last_name" required value="{{ val('last_name') }}" class="inp" autocomplete="off"></label>
         </div>
-        <label class="field"><span class="label">{{ t('birth_date') }}</span>
-          <input name="birth_date" id="birth_date" type="date" value="{{ val('birth_date') }}" class="inp num"></label>
+        <label class="field"><div class="field"><span class="label">{{ t('birth_date') }}</span>
+          {{ birth_picker('birth_date', val('birth_date')) }}</div>
         <label class="field"><span class="label">{{ t('wp_school') }}</span>
           <input name="school" list="schoolList" value="{{ val('school') }}" class="inp" autocomplete="off" placeholder="{{ t('wp_school_ph') }}">
           <datalist id="schoolList">{% for sc in schools %}<option value="{{ sc }}">{% endfor %}</datalist></label>

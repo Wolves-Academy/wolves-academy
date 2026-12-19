@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_birth.html" import birth_picker with context %}
 {% block title %}{{ t('x_intake_title') }}{% endblock %}
 {% block content %}
 <div class="max-w-[460px] mx-auto py-6 fade-in">
@@ -16,10 +17,14 @@
         <label class="acad-opt"><input type="radio" name="kind" value="player" checked><span><b>{{ t('x_kind_player') }}</b></span></label>
         <label class="acad-opt"><input type="radio" name="kind" value="trial"><span><b>{{ t('x_kind_trial') }}</b></span></label>
       </div>
-      <label class="field"><span class="label">{{ t('x_full_name') }}</span><input class="inp" name="full_name" required maxlength="80"></label>
+      <div class="grid gap-3 sm:grid-cols-3">
+        <label class="field"><span class="label">{{ t('wp_first') }}<span class="text-bad" aria-hidden="true"> *</span></span><input class="inp" name="first_name" required maxlength="40" autocomplete="off"></label>
+        <label class="field"><span class="label">{{ t('wp_middle') }}<span class="text-bad" aria-hidden="true"> *</span></span><input class="inp" name="middle_name" required maxlength="40" autocomplete="off"></label>
+        <label class="field"><span class="label">{{ t('wp_last') }}<span class="text-bad" aria-hidden="true"> *</span></span><input class="inp" name="last_name" required maxlength="40" autocomplete="off"></label>
+      </div>
       <label class="field"><span class="label">{{ t('x_phone') }}</span><input class="inp num" name="phone" inputmode="tel" required maxlength="16"></label>
       <div class="grid grid-cols-2 gap-3">
-        <label class="field"><span class="label">{{ t('x_birth') }}</span><input class="inp" type="date" name="birth_date"></label>
+        <div class="field"><span class="label">{{ t('x_birth') }}</span>{{ birth_picker('birth_date') }}</div>
         <label class="field"><span class="label">{{ t('x_gender') }}</span>
           <select class="inp" name="gender"><option value="M">{{ t('x_male') }}</option><option value="F">{{ t('x_female') }}</option></select></label>
       </div>
@@ -47,6 +52,6 @@ async function loadGroups(){const a=f.academy.value;const r=await fetch('/intake
 f.querySelectorAll('[name=academy]').forEach(e=>e.addEventListener('change',loadGroups));loadGroups();
 f.addEventListener('submit',async e=>{e.preventDefault();msg.textContent='';
   const r=await fetch('/intake/add',{method:'POST',body:new FormData(f)});const j=await r.json().catch(()=>({}));
-  if(r.ok){msg.className='text-sm font-semibold text-ok';msg.textContent={{ t('x_saved')|tojson }};f.full_name.value='';f.phone.value='';f.referred_by.value='';f.full_name.focus();}
+  if(r.ok){msg.className='text-sm font-semibold text-ok';msg.textContent={{ t('x_saved')|tojson }};['first_name','middle_name','last_name','phone','referred_by'].forEach(k=>f[k].value='');f.first_name.focus();}
   else{msg.className='text-sm font-semibold text-bad';msg.textContent=j.msg||'Error';}});
 </script>{% endblock %}

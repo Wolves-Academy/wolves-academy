@@ -1966,15 +1966,20 @@ def find_duplicate_player(con, full_name, exclude_id=None):
 
 
 def add_pending_player(con, full_name, group_id, guardian_phone="", gender="M",
-                       birth_date="", added_by="coach"):
-    """Quick add from the court: minimal fields, status=pending for admin review."""
-    parts = full_name.split()
-    first, last = (parts[0] if parts else ""), (" ".join(parts[1:]) if len(parts) > 1 else "")
+                       birth_date="", added_by="coach", parts=None):
+    """Quick add from the court: minimal fields, status=pending for admin review.
+    parts = (first, middle, last) when the form collected them separately."""
+    if parts:
+        first, middle, last = parts
+        full_name = compose_name(first, middle, last)
+    else:
+        words = full_name.split()
+        first, middle, last = (words[0] if words else ""), "", (" ".join(words[1:]) if len(words) > 1 else "")
     cur = con.execute(
-        "INSERT INTO players (full_name,first_name,last_name,birth_date,gender,phone,guardian_name,guardian_phone,"
-        "group_id,join_date,notes,status,trial_used,added_by) "
-        "VALUES (?,?,?,?,?,?,'',?,?,?,'','pending',0,?)",
-        (full_name.strip(), first, last, birth_date, gender, "", guardian_phone.strip(),
+        "INSERT INTO players (full_name,first_name,middle_name,last_name,birth_date,gender,phone,guardian_name,"
+        "guardian_phone,group_id,join_date,notes,status,trial_used,added_by) "
+        "VALUES (?,?,?,?,?,?,?,'',?,?,?,'','pending',0,?)",
+        (full_name.strip(), first, middle, last, birth_date, gender, "", guardian_phone.strip(),
          group_id, today_str(), added_by),
     )
     con.commit()

@@ -97,7 +97,7 @@ def gate_forms():
     r = post(am, f"/api/players/{pid}/pay", json={"amount": 20, "method": "cliq", "bank_amount": 19.9})
     check(r.status_code == 200, "pay with both bills")
     # new player form
-    r = post(am, "/players/new", {"first_name": "Form", "last_name": "Kid", "gender": "M", "create_sub": "1", "sub_price": "50",
+    r = post(am, "/players/new", {"first_name": "Form", "middle_name": "A", "last_name": "Kid", "gender": "M", "create_sub": "1", "sub_price": "50",
                                   "sub_paid": "50", "sub_sessions": "12", "sub_start": iso(0), "sub_method": "cliq", "sub_bank": "49.9"})
     check(r.status_code == 302, "new player form")
     with db.use_academy("amman"):

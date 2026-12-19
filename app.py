@@ -715,6 +715,18 @@ def api_players_quick():
     return jsonify({"ok": True, "players": out})
 
 
+def _name3(src, legacy_key):
+    """(first, middle, last) from three fields, or from one full-name field split on spaces
+    (older pages still cached on a phone). None unless all three parts exist."""
+    get = lambda k: " ".join(str(src.get(k) or "").split())[:60]
+    first, middle, last = get("first_name"), get("middle_name"), get("last_name")
+    if not (first or middle or last):
+        w = get(legacy_key).split()
+        if len(w) >= 3:
+            first, middle, last = w[0], " ".join(w[1:-1]), w[-1]
+    return (first, middle, last) if first and middle and last else None
+
+
 @app.route("/players/new", methods=["GET", "POST"])
 @app.route("/players/<int:pid>/edit", methods=["GET", "POST"])
 @require_role("admin")
@@ -735,6 +747,8 @@ def player_form(pid=None):
             error = translate(current_lang(), "invalid_guardian")
         elif not first or not last:
             error = translate(current_lang(), "w_name_required")
+        elif not pid and not middle:                      # new players need all three; old records may have two
+            error = translate(current_lang(), "nm3_required")
         elif db.find_duplicate_player(con, full, exclude_id=pid):
             error = translate(current_lang(), "dup_player").replace("{n}", full)
         elif db.academy_info()["model"] == "private" and __import__("feat_wolves_ops").form_error(f, player):
@@ -1329,10 +1343,13 @@ def api_attendance_add_existing():
 @require_role("admin", "coach")
 def api_attendance_add_player():
     data = request.get_json(force=True)
-    name = (data.get("name") or "").strip()
+    parts = _name3(data, "name")
     gid = data.get("group_id")
-    if not name or not gid:
+    if not gid:
         return jsonify({"error": "missing"}), 400
+    if not parts:
+        return jsonify({"error": "name3", "msg": translate(current_lang(), "nm3_required")}), 400
+    name = db.compose_name(*parts)
     gphone = (data.get("guardian_phone") or "").strip()
     if gphone and not re.fullmatch(r"07\d{8}", gphone):
         return jsonify({"error": "bad_phone"}), 400
@@ -1345,7 +1362,7 @@ def api_attendance_add_player():
     gender = grp["gender"] if grp and grp["gender"] in ("M", "F") else "M"
     # admins adding this way still create a pending row so it's reviewed like any other
     pid = db.add_pending_player(con, name, int(gid), guardian_phone=gphone,
-                                gender=gender, added_by=marker())
+                                gender=gender, added_by=marker(), parts=parts)
     p = con.execute("SELECT * FROM players WHERE id=?", (pid,)).fetchone()
     info = player_sub_info(con, p)
     con.close()
@@ -2664,9 +2681,12 @@ def intake_add():
     if slug not in db.ACADEMIES or (current_role() == "admin" and slug != db.current_academy()):
         return jsonify({"error": "academy"}), 400      # an admin adds to their own academy only
     kind = "trial" if f.get("kind") == "trial" else "player"
-    name = " ".join(_clean(f.get("full_name"), 80).split())
+    parts = _name3(f, "full_name")
     phone = re.sub(r"[^\d+]", "", f.get("phone") or "")[:16]
-    if len(name) < 2 or len(phone) < 7:
+    if not parts:
+        return jsonify({"error": "invalid", "msg": translate(current_lang(), "nm3_required")}), 400
+    name = db.compose_name(*parts)
+    if len(phone) < 7:
         return jsonify({"error": "invalid", "msg": translate(current_lang(), "x_intake_invalid")}), 400
     gender = "F" if f.get("gender") == "F" else "M"
     birth = _iso(f.get("birth_date")) or ""
@@ -2687,7 +2707,7 @@ def intake_add():
             gid = int(gid) if gid and gid.isdigit() and con.execute(
                 "SELECT 1 FROM groups WHERE id=?", (int(gid),)).fetchone() else None
             pid = db.add_pending_player(con, name, gid, guardian_phone=phone, gender=gender,
-                                        birth_date=birth, added_by="intake")
+                                        birth_date=birth, added_by="intake", parts=parts)
             ref_id = None
             if referred:
                 # exact (case-insensitive) match on an existing player links the referral count

@@ -18,6 +18,7 @@
       {% if left %}<span>{{ t('imp_n_left') }}</span><b>{{ left }}</b>{% endif %}
       {% if plan.new_groups %}<span>{{ t('imp_n_newgroups') }}</span><b>{{ plan.new_groups|length }}</b>{% endif %}
       {% if plan.n_nogroup %}<span>{{ t('imp_n_nogroup') }}</span><b>{{ plan.n_nogroup }}</b>{% endif %}
+      {% if plan.n_short %}<span>{{ t('imp_n_short') }}</span><b>{{ plan.n_short }}</b>{% endif %}
       {% if plan.n_nogender %}<span>{{ t('imp_n_nogender') }}</span><b>{{ plan.n_nogender }}</b>{% endif %}
       {% else %}
       <span>{{ t('imp_n_groups') }}</span><b>{{ plan.rows|length }}</b>
