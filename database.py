@@ -6,6 +6,7 @@ import re
 import shutil
 import sys
 import sqlite3
+import threading as _threading
 import time
 import contextlib
 import contextvars
@@ -371,10 +372,38 @@ class _PgCursor:
         return iter(self.fetchall())
 
 
+# Connections taken during one web request (Postgres only). Both academies share one small pool, so a handler
+# that raises between get_db() and close() would otherwise keep a slot forever and starve everyone on that
+# instance. app.py opens the list first thing in a request and hands back anything still out when it ends.
+_REQ = _threading.local()
+
+
+def req_conns_begin():
+    _REQ.cons = []
+
+
+def req_conns_end():
+    """Return connections a request left open. Never raises: it runs while the response is being sent.
+    Returns how many were still out (0 on SQLite, where each connection is its own file handle)."""
+    cons, _REQ.cons = getattr(_REQ, "cons", None), None
+    left = 0
+    for c in cons or ():
+        try:
+            if c.raw is not None:
+                left += 1
+                c.close()
+        except Exception:
+            pass
+    return left
+
+
 class _PgConn:
     """Same surface as the sqlite3 connection this app uses."""
     def __init__(self, raw):
         self.raw = raw
+        cons = getattr(_REQ, "cons", None)
+        if cons is not None:
+            cons.append(self)
 
     def execute(self, sql, params=()):
         q, is_insert = _pg_sql(sql, _schema())
@@ -398,7 +427,10 @@ class _PgConn:
         pass
 
     def close(self):
-        _pg_pool().putconn(self.raw)
+        # once only: a second putconn of a connection another request has meanwhile taken would share it
+        raw, self.raw = self.raw, None
+        if raw is not None:
+            _pg_pool().putconn(raw)
 
 
 def _pg_row_factory(cursor):
@@ -987,8 +1019,6 @@ def sessions_between(d1, d2, settings=None):
 # On a remote database each query is a network round trip, and list pages ask the same
 # per-player questions 60+ times. During a page view (GET) these tables are read once,
 # grouped by player, and answered from memory. Writes (POST) never use the cache.
-import threading as _threading
-
 _RC = _threading.local()
 
 
@@ -1000,9 +1030,15 @@ def read_cache_end():
     _RC.data = None
 
 
+def _rc():
+    """This page view's cache for the CURRENT academy (ids repeat across academies), or None when off."""
+    data = getattr(_RC, "data", None)
+    return None if data is None else data.setdefault(_ACAD.get(), {})
+
+
 def _cached(con, key, loader):
     """Grouped table snapshot for this page view, or None when the cache is off."""
-    data = getattr(_RC, "data", None)
+    data = _rc()
     if data is None:
         return None
     if key not in data:
@@ -1090,7 +1126,7 @@ def sub_progress(con, sub, settings=None):
     Returns {total, used, left, expiry, days_left, active, dates}.
     """
     # pages ask about the same package several times (list, owed, projection): once per page view
-    rc = getattr(_RC, "data", None)
+    rc = _rc()
     key = ("prog", sub["id"], sub["start_date"], sub["sessions_total"], sub["player_id"])
     if rc is not None and key in rc:
         return rc[key]

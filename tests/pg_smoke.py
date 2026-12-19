@@ -96,4 +96,30 @@ with db.use_academy("amman"):
     con = db.get_db()
     assert not con.execute("SELECT 1 FROM players WHERE full_name LIKE 'Imp %'").fetchone(), "import leaked into amman"
     con.close()
+# a request that raises between get_db() and close() must hand its connection back (the pool has ONE slot here,
+# so a leak makes the next getconn wait and time out); and a double close() must not put it back twice
+import app as appmod  # noqa: E402
+from psycopg_pool import PoolTimeout  # noqa: E402
+
+
+@appmod.app.route("/__leak_probe")
+def _leak_probe():
+    db.get_db()                      # never closed
+    raise RuntimeError("boom")
+
+
+assert appmod.app.test_client().get("/__leak_probe").status_code == 500
+pool = db._pg_pool()
+raw = pool.getconn(timeout=3)        # PoolTimeout here = the failed request kept its connection
+pool.putconn(raw)
+con = db.get_db()
+con.close()
+con.close()                          # idempotent
+a = pool.getconn(timeout=3)
+try:
+    pool.getconn(timeout=1)
+    raise SystemExit("double close put one connection back twice")
+except PoolTimeout:
+    pass
+pool.putconn(a)
 print("PG_SMOKE_OK")

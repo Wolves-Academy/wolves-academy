@@ -153,10 +153,12 @@ def too_many_failures_over(academy, key=None):
     with db.use_academy(academy):
         con = db.get_db()
         try:
+            key = key or "ip:" + client_ip()
+            kind = "intake:" if key.startswith("intake:") else "ip:"      # intake guesses never lock an academy's logins
             ip_n = con.execute("SELECT COUNT(*) c FROM login_attempts WHERE key=? AND at>?",
-                               (key or "ip:" + client_ip(), since)).fetchone()["c"]
-            all_n = con.execute("SELECT COUNT(*) c FROM login_attempts WHERE key LIKE 'ip:%' AND at>?",
-                                (since,)).fetchone()["c"]
+                               (key, since)).fetchone()["c"]
+            all_n = con.execute("SELECT COUNT(*) c FROM login_attempts WHERE key LIKE ? AND at>?",
+                                (kind + "%", since)).fetchone()["c"]
         finally:
             con.close()
     return ip_n > FAIL_LIMIT_IP or all_n > FAIL_LIMIT_ALL

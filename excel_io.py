@@ -539,18 +539,18 @@ def commit_groups(con, plan):
     return len(plan["rows"])
 
 
-def weekly_auto_export(con, exports_dir):
-    """Write a dated full export to /exports if none exists in the last 7 days."""
+def weekly_auto_export(con, exports_dir, stem="academy-export-"):
+    """Write a dated full export to /exports if none exists in the last 7 days (per academy: its own `stem`)."""
     os.makedirs(exports_dir, exist_ok=True)
-    existing = sorted(f for f in os.listdir(exports_dir) if f.startswith("academy-export-"))
+    existing = sorted(f for f in os.listdir(exports_dir) if f.startswith(stem))
     if existing:
-        last = existing[-1][len("academy-export-"):len("academy-export-") + 10]
+        last = existing[-1][len(stem):len(stem) + 10]
         try:
             if (date.today() - date.fromisoformat(last)).days < 7:
                 return None
         except ValueError:
             pass
-    path = os.path.join(exports_dir, f"academy-export-{date.today().isoformat()}.xlsx")
+    path = os.path.join(exports_dir, f"{stem}{date.today().isoformat()}.xlsx")
     with open(path, "wb") as f:
         f.write(export_all(con))
     return path

@@ -80,7 +80,7 @@ def _no_cache(resp):
 
 
 PUBLIC_URL = {"url": None}  # filled by the cloudflared thread
-_last_backup_check = {"date": None}
+_last_backup_check = {}          # per academy: the first request of the day backs up the academy it belongs to
 
 DAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 DAY_AR = {"Sunday": "الأحد", "Monday": "الاثنين", "Tuesday": "الثلاثاء", "Wednesday": "الأربعاء",
@@ -188,13 +188,14 @@ def login():
     if request.method == "POST":
         pin = (request.form.get("pin") or "").strip()
         nxt = security.safe_local(request.args.get("next"), "")
-        store = "amman" if chosen == "intake" else chosen          # where failures are counted
-        if not security.attempt(store):
+        store = "amman" if chosen == "intake" else chosen          # where failures are stored
+        tkey = "intake:" + security.client_ip() if chosen == "intake" else None   # ...but counted on their own
+        if not security.attempt(store, tkey):
             return render_template("login.html", error=translate(current_lang(), "too_many_tries"),
                                    chosen=chosen), 429
         if chosen == "intake":
             if security.intake_code_ok(pin):
-                security.clear(store)
+                security.clear(store, tkey)
                 session.clear()
                 session.update(role="intake")
                 session.permanent = True
@@ -239,6 +240,7 @@ def logout():
 
 @app.before_request
 def _page_read_cache():
+    db.req_conns_begin()      # first: everything below may open a connection
     # page views read shared tables once (see database._cached); writes always go to the database
     if request.method == "GET":
         db.read_cache_begin()
@@ -253,6 +255,8 @@ def _page_read_cache():
 @app.teardown_request
 def _page_read_cache_end(exc=None):
     db.read_cache_end()
+    if db.req_conns_end():    # a handler forgot close(): hand the slot back, and say where
+        app.logger.warning("connection left open by %s %s", request.method, request.endpoint)
 
 
 @app.before_request
@@ -260,12 +264,13 @@ def daily_backup_hook():
     t = date.today().isoformat()
     if db.is_postgres():
         return                     # Supabase backs up the database; cloud disks are read-only
-    if _last_backup_check["date"] != t:
-        _last_backup_check["date"] = t
+    slug = db.current_academy()
+    if _last_backup_check.get(slug) != t:
+        _last_backup_check[slug] = t
         db.backup_db()
         con = db.get_db()
         try:
-            excel_io.weekly_auto_export(con, EXPORTS_DIR)
+            excel_io.weekly_auto_export(con, EXPORTS_DIR, "academy-export-" if slug == "amman" else slug + "-export-")
         finally:
             con.close()
 
@@ -1051,8 +1056,12 @@ def _weekdays_of_slots(con, slots_csv):
 def api_freeze(pid):
     data = request.get_json(silent=True) or {}
     con = db.get_db()
-    db.freeze_player(con, pid, _iso(data.get("date")), _iso(data.get("until")))
-    con.close()
+    try:
+        if not con.execute("SELECT 1 FROM players WHERE id=?", (pid,)).fetchone():
+            return jsonify({"error": "not_found"}), 404
+        db.freeze_player(con, pid, _iso(data.get("date")), _iso(data.get("until")))
+    finally:
+        con.close()
     return jsonify({"ok": True})
 
 
@@ -1450,6 +1459,9 @@ def api_attendance_summary():
     sdate = request.args.get("date") or date.today().isoformat()
     con = db.get_db()
     g = con.execute("SELECT * FROM groups WHERE id=?", (gid,)).fetchone()
+    if not g:
+        con.close()
+        return jsonify({"error": "not_found"}), 404
     rows = con.execute(
         "SELECT p.full_name, a.status FROM attendance a JOIN players p ON p.id=a.player_id "
         "WHERE a.session_date=? AND a.group_id=? ORDER BY p.full_name", (sdate, gid)).fetchall()
@@ -1518,7 +1530,7 @@ def payments_export():
     wb.save(buf)
     buf.seek(0)
     con.close()
-    return send_file(buf, as_attachment=True, download_name=f"payments-{month}.xlsx",
+    return send_file(buf, as_attachment=True, download_name=f"payments-{db.current_academy()}-{month}.xlsx",
                      mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 
@@ -2245,6 +2257,9 @@ def expenses_session_log():
 def coach_present(cid):
     """Toggle a coach's attendance for a date (default today)."""
     con = db.get_db()
+    if not con.execute("SELECT 1 FROM coaches WHERE id=?", (cid,)).fetchone():
+        con.close()
+        return jsonify({"error": "not_found"}), 404
     data = request.get_json(silent=True) or {}
     today = _iso(data.get("date") or request.form.get("date")) or date.today().isoformat()
     row = con.execute("SELECT id FROM coach_attendance WHERE coach_id=? AND session_date=?",
@@ -2476,7 +2491,7 @@ def export_all():
     data = excel_io.export_all(con, len(_standing(con)["live"]))
     con.close()
     return send_file(io.BytesIO(data), as_attachment=True,
-                     download_name=f"wolves-academy-{date.today().isoformat()}.xlsx",
+                     download_name=f"{db.current_academy()}-academy-{date.today().isoformat()}.xlsx",
                      mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 
