@@ -131,7 +131,7 @@ CREATE TABLE IF NOT EXISTS players (
     join_date TEXT,
     notes TEXT DEFAULT '',
     photo TEXT DEFAULT '',
-    status TEXT DEFAULT 'active',          -- active / frozen / left
+    status TEXT DEFAULT 'active',          -- active / frozen / left (shown as Out) / callback
     trial_used INTEGER DEFAULT 0,
     frozen_at TEXT,                         -- date freezing started (NULL if not frozen)
     slots TEXT DEFAULT ''                   -- own schedule "3:*,5:Saturday", empty = all of group_id's days
@@ -1852,7 +1852,7 @@ def earned_between(con, d1, d2, settings=None, _values=None):
 def unpaid_sessions(con):
     """Present marks not covered by any subscription (excludes trials and frozen)."""
     return con.execute("SELECT COUNT(*) c FROM attendance a JOIN players p ON p.id=a.player_id "
-                       "WHERE a.unpaid=1 AND p.status!='left'").fetchone()["c"]
+                       "WHERE a.unpaid=1 AND p.status NOT IN ('left','callback')").fetchone()["c"]
 
 
 def money_owed(con, settings=None):
@@ -1863,7 +1863,7 @@ def money_owed(con, settings=None):
     rows = []
     unpaid_by = {r["player_id"]: r["c"] for r in con.execute(
         "SELECT player_id, COUNT(*) c FROM attendance WHERE unpaid=1 GROUP BY player_id").fetchall()}
-    for p in con.execute("SELECT id, full_name, guardian_phone, parent2_phone, phone FROM players WHERE status!='left'").fetchall():
+    for p in con.execute("SELECT id, full_name, guardian_phone, parent2_phone, phone FROM players WHERE status NOT IN ('left','callback')").fetchall():
         bal = player_balance(con, p["id"])
         unpaid = unpaid_by.get(p["id"], 0)
         if bal > 0 or unpaid:
@@ -1991,11 +1991,11 @@ def norm_name(name):
 
 
 def find_duplicate_player(con, full_name, exclude_id=None):
-    """The existing player (not 'left') with this same name, or None. One person, one record."""
+    """The existing player (not left / callback) with this same name, or None. One person, one record."""
     key = norm_name(full_name)
     if not key:
         return None
-    for r in con.execute("SELECT id, full_name, status FROM players WHERE status!='left'").fetchall():
+    for r in con.execute("SELECT id, full_name, status FROM players WHERE status NOT IN ('left','callback')").fetchall():
         if r["id"] != exclude_id and norm_name(r["full_name"]) == key:
             return r
     return None

@@ -63,7 +63,7 @@ def _run(academy):
     check("Nothing was saved" in r.get_data(as_text=True), f"{academy}: wrong-academy confirm refused")
     r = post(c, "/import/players", {"blob": blob, "fname": "players.xlsx", "academy": academy, "confirm": "1"})
     msg = r.get_data(as_text=True)
-    check("Imported 5 players (1 not active)" in msg and "Skipped 1" in msg, f"{academy}: result message: {msg[-300:]}")
+    check("Imported 5 players (1 out, 0 callback, 0 frozen, 0 trials)" in msg and "Skipped 1" in msg, f"{academy}: result message: {msg[-300:]}")
     with db.use_academy(academy):
         con = db.get_db()
         g = {r["name_en"]: r["id"] for r in con.execute("SELECT id, name_en FROM groups").fetchall()}
@@ -96,6 +96,25 @@ def _run(academy):
         con = db.get_db()
         check(_count(con, "players") == before[0] + 5, f"{academy}: re-import adds nobody, OUT rows included")
         con.close()
+    # CB through the real pages: preview counts callback, confirm says so, lists / filters / reports still load
+    cb = {"file": (io.BytesIO(b"Player Name,IN/OUT\nZed Cb,CB\nZed Out,OUT\nZed In,IN\nZed Frz,FRZ\nZed Try,Tryout\n"), "cb.csv")}
+    page = post(c, "/import/players", cb, content_type="multipart/form-data").get_data(as_text=True)
+    check("of them Callback (CB)" in page and "of them Out (OUT or other word)" in page and "of them Frozen (FRZ)" in page, f"{academy}: preview counts callback, out, frozen")
+    blob = re.search(r'name="blob" value="([^"]+)"', page).group(1)
+    msg = post(c, "/import/players", {"blob": blob, "fname": "cb.csv", "academy": academy, "confirm": "1"}).get_data(as_text=True)
+    want = "(1 out, 1 callback, 1 frozen, 1 trials)" if academy == "wolves" else "(2 out, 1 callback, 1 frozen, 0 trials)"   # a trial is a Wolves thing
+    check(f"Imported 5 players {want}" in msg, f"{academy}: result says callback / frozen / trial: {msg[-200:]}")
+    with db.use_academy(academy):
+        con = db.get_db()
+        check(con.execute("SELECT status FROM players WHERE full_name='Zed Cb'").fetchone()["status"] == "callback", f"{academy}: CB saved as callback")
+        con.close()
+    cbp, outp, allp = (get(c, u).get_data(as_text=True) for u in ("/players?status=callback", "/players?status=left", "/players?status=active"))
+    check("Zed Cb" in cbp and "Zed Out" not in cbp and "Zed In" not in cbp and "Zed Frz" not in cbp, f"{academy}: Callback filter")
+    check("Zed Out" in outp and "Zed Cb" not in outp, f"{academy}: Out filter")
+    check("Zed Cb" not in allp and "Zed Out" not in allp, f"{academy}: Active filter leaves out Out and Callback")
+    check(">Out (" in allp and ">Callback (" in allp and ">Left (" not in allp, f"{academy}: filter labels")
+    for u in ("/dashboard", "/finance", "/renewals", "/reports/weekly", "/reports/month", "/reports/trials"):
+        check(get(c, u).status_code == 200, f"{academy}: {u} loads with a callback player")
 
 
 def gate_players():
@@ -170,18 +189,18 @@ def gate_edges():
     check(not r["birth"] and "Package: 12" in r["notes"], "'Package' is not age")
     p = plan(_csv("Family Name,Given name\nHaddad,Sami\n"))
     check(p["rows"] and p["rows"][0]["guardian_name"] == "", "'Family Name' is not the father")
-    # IN/OUT: only IN is active. OUT, CB (callback), "Out." and any other word are not; the word is kept in the notes.
+    # IN/OUT: IN = Active, CB (callback) = Callback, OUT / "Out." / any other word = Out (stored "left"); the word is kept in the notes.
     p = plan(_csv("Player Name,IN/OUT,Notes\nIn Kid,IN,x\nCall Kid,CB,keep me\nOut Kid,OUT,\nOdd Kid,Trial,\nArabic In,\u062f\u0627\u062e\u0644,\nLower In, in ,\nBlank Kid,,\n"))
     st = {r["name"]: r for r in p["rows"]}
     check(st["In Kid"]["status"] == "active" and st["Arabic In"]["status"] == "active" and st["Lower In"]["status"] == "active",
           f"IN (any case, Arabic) stays active: {[(r['name'], r['status']) for r in p['rows']]}")
-    check(st["Call Kid"]["status"] == "left" and st["Odd Kid"]["status"] == "left" and st["Out Kid"]["status"] == "left", "CB, unknown and OUT are not active")
+    check(st["Call Kid"]["status"] == "callback" and st["Odd Kid"]["status"] == "left" and st["Out Kid"]["status"] == "left", "CB is callback, unknown and OUT are out")
     check("IN/OUT: CB" in st["Call Kid"]["notes"] and "keep me" in st["Call Kid"]["notes"], f"callback word kept in notes: {st['Call Kid']['notes']}")
     check("IN/OUT" not in st["Out Kid"]["notes"] and "IN/OUT" not in st["In Kid"]["notes"], "plain OUT / IN add no note")
     check(st["Blank Kid"]["status"] == "active", "a blank cell is unchanged (active)")
     w = [x[2] for x in p["warnings"]]
-    check(any("'CB'" in x and "not active" in x and "saved as active" not in x for x in w) and not any("saved as active" in x for x in w), f"warning says not active: {w}")
-    check(len([x for x in w if "not understood" in x]) == 2, "only CB and Trial warn")
+    check(any("'Trial'" in x and "saved as Out" in x for x in w) and not any("saved as active" in x for x in w), f"warning says Out: {w}")
+    check(len([x for x in w if "not understood" in x]) == 1, f"only Trial warns, CB is understood: {w}")
     p = plan(_csv("Player Name,Notes\nNo Column,hi\n"))
     check(p["rows"][0]["status"] == "active" and "IN/OUT" not in p["rows"][0]["notes"], "no IN/OUT column: everyone active as before")
     # trailing marks do not turn IN into something else; the app's own Arabic word for active is IN
@@ -194,12 +213,23 @@ def gate_edges():
     check(s3["Paid Kid"] == ("active", "") and s3["Gone Kid2"][0] == "left" and s3["Ok Kid"][0] == "active", f"bare Status column: {s3}")
     check(any("'Paid'" in w[2] and w[2].endswith("saved as active") for w in p["warnings"]), "bare Status 'Paid' warns and is saved as active")
     p = plan(_csv("Player Name,\u0627\u0644\u062d\u0627\u0644\u0629\nFrozen Kid,frozen\nYes Kid,\u0646\u0639\u0645\n"))
-    check(all(r["status"] == "active" for r in p["rows"]) and len(p["rows"]) == 2, "Arabic bare status column does not flip players to left")
+    check({r["name"]: r["status"] for r in p["rows"]} == {"Frozen Kid": "frozen", "Yes Kid": "active"}, "Arabic bare status column: the frozen word freezes, the rest never leaves")
     # a callback who is already an active player is skipped, not added as a second (left) one
     con.execute("INSERT INTO players (full_name, status, join_date) VALUES ('Dup Active','active','2020-01-01')")
     con.commit()
     p = plan(_csv("Player Name,IN/OUT\nDup Active,CB\n"))
     check(not p["rows"] and len(p["skipped"]) == 1, "a callback row for an existing active player is skipped")
+    # CB rows are saved as Callback in any header style, and they are matched like Out ones (skipped on re-import)
+    p = plan(_csv("Player Name,IN/OUT\nCb Kid One,CB\nCb Kid Two, Callback \nOut Kid Z,OUT\nIn Kid Z,IN\n"))
+    check(sorted((r["name"], r["status"]) for r in p["rows"]) == [("Cb Kid One", "callback"), ("Cb Kid Two", "callback"), ("In Kid Z", "active"), ("Out Kid Z", "left")], "CB / callback saved as callback")
+    excel_io.commit_players(con, p)
+    got = {r["full_name"]: r["status"] for r in con.execute("SELECT full_name, status FROM players WHERE full_name LIKE '% Kid %Z' OR full_name LIKE 'Cb Kid %'").fetchall()}
+    check(got == {"Cb Kid One": "callback", "Cb Kid Two": "callback", "Out Kid Z": "left", "In Kid Z": "active"}, f"stored statuses: {got}")
+    p = plan(_csv("Player Name,IN/OUT\nCb Kid One,CB\nOut Kid Z,OUT\n"))
+    check(not p["rows"] and len(p["skipped"]) == 2, "re-importing callback / out rows adds nobody")
+    p = plan(_csv("Player Name,Status\nBare Cb,CB\n"))
+    check(p["rows"][0]["status"] == "callback", "CB in a bare Status column is callback too")
+    check(db.find_duplicate_player(con, "Cb Kid One") is None and db.find_duplicate_player(con, "In Kid Z"), "callback counts as not active, like out")
     # junk rows, repeated header, OUT with spaces, OUT duplicates inside the file and on re-import
     p = plan(_csv("Player Name,IN / OUT\nOmar Out,OUT\nOmar Out,OUT\nTotal,\n650,\nPlayer Name,\nIn Kid,IN\n"))
     names = [(r["name"], r["status"]) for r in p["rows"]]
@@ -268,5 +298,57 @@ def gate_edges():
     return "GATE_IMPORT_EDGES_OK"
 
 
+def gate_status():
+    """IN/OUT words -> Active / Out / Callback / Frozen / trial, the live-data edges of Callback and Out."""
+    import excel_io, feat_renewals, feat_wolves_ops
+    from datetime import date
+    words = [("IN", "active", ""), ("Out", "left", ""), ("CB", "callback", ""), ("Call-Back", "callback", ""), ("call back", "callback", ""),
+             ("FRZ", "frozen", ""), ("Frozen", "frozen", ""), ("Tryout", "active", "trial"), ("TryOUT", "active", "trial"),
+             ("Try Out", "active", "trial"), ("trial", "active", "trial"), ("PT", "left", ""), ("Staff", "left", "")]
+    text = "Player Name,IN/OUT\n" + "".join(f"Kid {i} Wolf,{w}\n" for i, (w, _, _) in enumerate(words))
+    with db.use_academy("wolves"):
+        con = db.get_db()
+        p = excel_io.plan_players(con, _csv(text), "x.csv")
+        got = [(r["status"], r["lead"]) for r in p["rows"]]
+        check(got == [(st, ld) for _, st, ld in words], f"wolves words: {got}")
+        check(len([x for x in p["warnings"] if "not understood" in x[2]]) == 2, f"only PT and Staff warn: {p['warnings']}")
+        notes = {r["name"]: r["notes"] for r in p["rows"]}
+        check("IN/OUT: CB" in notes["Kid 2 Wolf"] and "IN/OUT: FRZ" in notes["Kid 5 Wolf"] and notes["Kid 0 Wolf"] == "" and notes["Kid 1 Wolf"] == "", "word kept in notes, IN / OUT add none")
+        excel_io.commit_players(con, p)
+        db.sync_freeze_status(con, force=True)                 # the daily sync must not undo an imported freeze
+        rows = {r["full_name"]: r for r in con.execute("SELECT id, full_name, status, frozen_at, lead FROM players WHERE full_name LIKE 'Kid % Wolf'").fetchall()}
+        fz = [rows["Kid 5 Wolf"], rows["Kid 6 Wolf"]]
+        check(all(r["status"] == "frozen" and r["frozen_at"] == date.today().isoformat() for r in fz), f"frozen from today: {[dict(r) for r in fz]}")
+        nf = {r["player_id"] for r in con.execute("SELECT player_id FROM player_freezes WHERE end_date IS NULL").fetchall()}
+        check({r["id"] for r in fz} <= nf and rows["Kid 2 Wolf"]["id"] not in nf and rows["Kid 1 Wolf"]["id"] not in nf, "open freeze rows only for the frozen ones")
+        trials = {r["full_name"] for r in feat_wolves_ops.trial_rows(con)}
+        check({f"Kid {i} Wolf" for i in (7, 8, 9, 10)} <= trials and "Kid 0 Wolf" not in trials, f"tryouts show in the trial list: {trials}")
+        con.close()
+    with db.use_academy("amman"):                              # a trial is a Wolves (private session) thing
+        con = db.get_db()
+        p = excel_io.plan_players(con, _csv("Player Name,IN/OUT\nAm Try Kid,Tryout\nAm Frz Kid,FRZ\n"), "x.csv")
+        check([(r["status"], r["lead"]) for r in p["rows"]] == [("left", ""), ("frozen", "")], f"amman: tryout is just an unknown word: {[(r['status'], r['lead']) for r in p['rows']]}")
+        # Callback and Out are not current players: no money owed, no unpaid sessions, not live, labelled right
+        n0 = db.unpaid_sessions(con)
+        ids = {}
+        for nm, stt in (("Active Owes", "active"), ("Callback Owes", "callback"), ("Out Owes", "left")):
+            pid = ids[nm] = new_player(con, nm, stt)
+            db.create_subscription(con, pid, iso(-3), price=100, sessions_total=12, amount=0)
+            con.execute("INSERT INTO attendance (player_id,session_date,group_id,status,marked_by,marked_at,deducted,unpaid,trial) "
+                        "VALUES (?,?,1,'present','t','',0,1,0)", (pid, iso(-1)))
+        con.commit()
+        owed = {r["name"] for r in db.money_owed(con)["rows"]}
+        check("Active Owes" in owed and "Callback Owes" not in owed and "Out Owes" not in owed, f"money owed: {owed}")
+        check(db.unpaid_sessions(con) - n0 == 1, "unpaid sessions count only the active player")
+        with appmod.app.test_request_context():
+            live = feat_renewals.standing(con, appmod)["live"]
+        check(ids["Active Owes"] in live and ids["Callback Owes"] not in live and ids["Out Owes"] not in live, "standing: callback and out are not live")
+        con.close()
+    c = login("amman")
+    page = get(c, "/renewals?tab=none").get_data(as_text=True)
+    check("Callback Owes" in page and "Out Owes" in page and ">Left<" not in page, "no-subscription tab: Out / Callback labels, no 'Left'")
+    return "GATE_IMPORT_STATUS_OK"
+
+
 if __name__ == "__main__":
-    main({"players": gate_players, "groups": gate_groups, "dates": gate_dates, "edges": gate_edges})
+    main({"players": gate_players, "groups": gate_groups, "dates": gate_dates, "edges": gate_edges, "status": gate_status})

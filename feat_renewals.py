@@ -21,7 +21,7 @@ CREATE INDEX IF NOT EXISTS idx_subs_player_start ON subscriptions(player_id, sta
 db.register_feature(SCHEMA)
 
 # players the working lists look at: a recent or future package, or a freeze that is still open
-_CAND = ("p.status NOT IN ('left','pending') AND (EXISTS (SELECT 1 FROM subscriptions s WHERE s.player_id=p.id "
+_CAND = ("p.status NOT IN ('left','callback','pending') AND (EXISTS (SELECT 1 FROM subscriptions s WHERE s.player_id=p.id "
          "AND (s.start_date>=? OR s.expiry_date>=?)) OR p.status='frozen' OR EXISTS (SELECT 1 FROM player_freezes f WHERE f.player_id=p.id AND f.end_date IS NULL))")
 _PCOLS = "p.id, p.full_name, p.status, p.group_id, p.guardian_phone, p.parent2_phone, p.phone"
 
@@ -130,7 +130,7 @@ def _nosub_sql(con, host, lang, today, offset):
     cut = (today - timedelta(days=LAPSE_DAYS)).isoformat()
     base = ("FROM players p LEFT JOIN subscriptions s ON s.id=(SELECT s2.id FROM subscriptions s2 WHERE s2.player_id=p.id "
             "ORDER BY s2.start_date DESC, s2.id DESC LIMIT 1) WHERE p.status NOT IN ('pending','frozen') "
-            "AND (p.status='left' OR s.id IS NULL OR s.expiry_date<?)")
+            "AND (p.status IN ('left','callback') OR s.id IS NULL OR s.expiry_date<?)")
     total = con.execute("SELECT COUNT(*) c " + base, (cut,)).fetchone()["c"]
     rows = con.execute(f"SELECT {_PCOLS}, s.expiry_date, s.price, s.sessions_total, s.package_id, s.package_name "
                        f"{base} ORDER BY CASE WHEN s.expiry_date IS NULL THEN 1 ELSE 0 END, s.expiry_date DESC, "
@@ -139,7 +139,8 @@ def _nosub_sql(con, host, lang, today, offset):
     out = []
     for r in rows:
         it = _item(r, r, groups, names, lang)
-        it["is_left"] = r["status"] == "left"
+        it["is_left"] = r["status"] in ("left", "callback")
+        it["is_callback"] = r["status"] == "callback"
         if r["expiry_date"]:
             it.update(expiry=r["expiry_date"], days_ago=(today - date.fromisoformat(r["expiry_date"])).days)
             if not it["is_left"]:
@@ -153,7 +154,7 @@ def standing(con, host):
     Everyone else (except not-yet-approved players) has no subscription."""
     running = compute(con, host, host.current_lang())["active"]
     frozen = {r["id"] for r in con.execute("SELECT id FROM players WHERE status='frozen'").fetchall()}
-    left = {r["id"] for r in con.execute("SELECT id FROM players WHERE status='left'").fetchall()}
+    left = {r["id"] for r in con.execute("SELECT id FROM players WHERE status IN ('left','callback')").fetchall()}
     subscribed = {i["id"] for i in running} - frozen - left
     total = con.execute("SELECT COUNT(*) c FROM players WHERE status!='pending'").fetchone()["c"]
     live = subscribed | frozen

@@ -25,7 +25,7 @@
           <div class="flex items-center gap-2">
             <span class="font-bold truncate">{{ r.name }}</span>
             {% if r.frozen %}<span class="tag tag-mute">{{ t('rn_frozen') }}</span>{% endif %}
-            {% if r.is_left %}<span class="tag tag-mute">{{ t('rn_left_tag') }}</span>{% endif %}
+            {% if r.is_left %}<span class="tag tag-mute">{{ t('st_callback') if r.is_callback else t('st_out') }}</span>{% endif %}
             {% if r.starts %}<span class="tag tag-acc">{{ t('rn_starts', d=dmon(r.starts, lang)) }}</span>{% endif %}
           </div>
           <div class="sub mt-1 num">

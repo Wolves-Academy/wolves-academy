@@ -15,7 +15,10 @@
     <div class="grid grid-cols-2 gap-x-6 gap-y-1 num">
       {% if pl %}
       <span>{{ t('imp_n_players') }}</span><b>{{ plan.rows|length }}</b>
-      {% if left %}<span>{{ t('imp_n_left') }}</span><b>{{ left }}</b>{% endif %}
+      {% if counts.left %}<span>{{ t('imp_n_left') }}</span><b>{{ counts.left }}</b>{% endif %}
+      {% if counts.callback %}<span>{{ t('imp_n_callback') }}</span><b>{{ counts.callback }}</b>{% endif %}
+      {% if counts.frozen %}<span>{{ t('imp_n_frozen') }}</span><b>{{ counts.frozen }}</b>{% endif %}
+      {% if counts.trial %}<span>{{ t('imp_n_trial') }}</span><b>{{ counts.trial }}</b>{% endif %}
       {% if plan.new_groups %}<span>{{ t('imp_n_newgroups') }}</span><b>{{ plan.new_groups|length }}</b>{% endif %}
       {% if plan.n_nogroup %}<span>{{ t('imp_n_nogroup') }}</span><b>{{ plan.n_nogroup }}</b>{% endif %}
       {% if plan.n_short %}<span>{{ t('imp_n_short') }}</span><b>{{ plan.n_short }}</b>{% endif %}

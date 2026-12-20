@@ -101,7 +101,8 @@
             {% if player and player.status=='pending' %}<option value="pending" selected>{{ t('pending_badge') }}</option>{% endif %}
             <option value="active" {% if not player or player.status=='active' %}selected{% endif %}>{{ t('st_active') }}</option>
             <option value="frozen" {% if player and player.status=='frozen' %}selected{% endif %}>{{ t('st_frozen') }}</option>
-            <option value="left" {% if player and player.status=='left' %}selected{% endif %}>{{ t('st_left') }}</option>
+            <option value="left" {% if player and player.status=='left' %}selected{% endif %}>{{ t('st_out') }}</option>
+            <option value="callback" {% if player and player.status=='callback' %}selected{% endif %}>{{ t('st_callback') }}</option>
           </select></label>
         <div>
           <label class="check !py-0 h-[44px]"><input type="checkbox" name="trial_used" {% if player and player.trial_used %}checked{% endif %}> {{ t('trial_used') }}</label>

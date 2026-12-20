@@ -484,7 +484,7 @@ def dashboard():
     unpaid = con.execute(
         "SELECT a.session_date, p.id AS pid, p.full_name, p.guardian_phone, g.name_ar AS group_name "
         "FROM attendance a JOIN players p ON p.id=a.player_id LEFT JOIN groups g ON g.id=a.group_id "
-        "WHERE a.unpaid=1 AND p.status!='left' ORDER BY a.session_date DESC").fetchall()
+        "WHERE a.unpaid=1 AND p.status NOT IN ('left','callback') ORDER BY a.session_date DESC").fetchall()
 
     # players a coach added, waiting for admin approval
     pending = con.execute(
@@ -1334,7 +1334,7 @@ def api_attendance_list():
         have = {t["id"] for t in out}
         for m in con.execute("SELECT player_id FROM makeups WHERE group_id=? AND makeup_date=? "
                              "AND status IN ('booked','done')", (gid, sdate)).fetchall():
-            mp = con.execute("SELECT * FROM players WHERE id=? AND status!='left'", (m["player_id"],)).fetchone()
+            mp = con.execute("SELECT * FROM players WHERE id=? AND status NOT IN ('left','callback')", (m["player_id"],)).fetchone()
             if mp and mp["id"] not in have:
                 out.append({**_tile(con, mp, st, marks.get(mp["id"])), "makeup": True})
     con.close()
@@ -1829,7 +1829,7 @@ def analytics_page():
     prev_month = (today.replace(day=1) - timedelta(days=1)).strftime("%Y-%m")
 
     live = _standing(con)["live"]
-    total_players = con.execute("SELECT COUNT(*) c FROM players WHERE status NOT IN ('pending','left')").fetchone()["c"]
+    total_players = con.execute("SELECT COUNT(*) c FROM players WHERE status NOT IN ('pending','left','callback')").fetchone()["c"]
     active = len(live)
     in_group = _live_by_group(con, live)
     rate = db.month_attendance_rate(con, month)
@@ -2526,6 +2526,13 @@ def too_large(_e):
     return translate(current_lang(), "imp_toobig"), 413
 
 
+def _import_counts(plan):
+    """How many rows of an import preview / result are Out, Callback, Frozen, trials."""
+    rows = plan["rows"]
+    return {"left": sum(r.get("status") == "left" for r in rows), "callback": sum(r.get("status") == "callback" for r in rows),
+            "frozen": sum(r.get("status") == "frozen" for r in rows), "trial": sum(r.get("lead") == "trial" for r in rows)}
+
+
 def _import_flow(kind):
     """Upload -> preview (writes nothing) -> Confirm -> save. Always into the academy you are logged into."""
     import base64
@@ -2559,8 +2566,8 @@ def _import_flow(kind):
         if request.form.get("confirm"):
             if kind == "players":
                 n, g = excel_io.commit_players(con, plan)
-                left = sum(1 for r in plan["rows"] if r["status"] == "left")
-                msg = t("imp_done", i=n, l=left, g=g, s=len(plan["skipped"]))
+                k = _import_counts(plan)
+                msg = t("imp_done", i=n, l=k["left"], c=k["callback"], f=k["frozen"], tr=k["trial"], g=g, s=len(plan["skipped"]))
             else:
                 msg = t("imp_done_groups", i=excel_io.commit_groups(con, plan), s=len(plan["skipped"]))
             return done(msg, back)
@@ -2568,7 +2575,7 @@ def _import_flow(kind):
         return render_template("import_preview.html", plan=plan, kind=kind, back=back,
                                acad_slug=db.current_academy(), academy_name=academy["name_ar" if lang == "ar" else "name_en"],
                                blob=base64.b64encode(raw).decode(), fname=fname,
-                               left=sum(1 for r in plan["rows"] if r.get("status") == "left"))
+                               counts=_import_counts(plan))
     except Exception as e:
         return done(t("imp_failed", e=f"{type(e).__name__}: {str(e)[:120]}"), back)
     finally:

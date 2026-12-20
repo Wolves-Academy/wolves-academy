@@ -147,7 +147,7 @@ def pending_absences(con, st=None):
     since = (date.today() - timedelta(days=PENDING_DAYS)).isoformat()
     rows = con.execute(
         "SELECT a.player_id pid, a.session_date d, p.full_name name FROM attendance a "
-        "JOIN players p ON p.id=a.player_id WHERE a.status='absent' AND a.session_date>=? AND p.status!='left' "
+        "JOIN players p ON p.id=a.player_id WHERE a.status='absent' AND a.session_date>=? AND p.status NOT IN ('left','callback') "
         "AND NOT EXISTS (SELECT 1 FROM makeups m WHERE m.player_id=a.player_id AND m.missed_date=a.session_date) "
         "ORDER BY a.session_date DESC LIMIT 200", (since,)).fetchall()
     return [dict(r) for r in rows if _sub_of(con, r["pid"], db._d(r["d"]), st)]
@@ -178,7 +178,7 @@ def book_makeup(con, pid, missed, when, gid, slot):
     missed, when = db._d(missed), db._d(when)
     p = con.execute("SELECT id, status FROM players WHERE id=?", (pid,)).fetchone()
     g = con.execute("SELECT * FROM groups WHERE id=?", (gid,)).fetchone()
-    if not p or p["status"] == "left" or not g:
+    if not p or p["status"] in ("left", "callback") or not g:
         raise OpsError("missing")
     if not con.execute("SELECT 1 FROM attendance WHERE player_id=? AND session_date=? AND status='absent'",
                        (pid, missed.isoformat())).fetchone():
@@ -270,7 +270,7 @@ class _Ops:
 
     def people(self):
         return self._run(lambda c: c.execute(
-            "SELECT id, full_name FROM players WHERE status!='left' ORDER BY full_name").fetchall())
+            "SELECT id, full_name FROM players WHERE status NOT IN ('left','callback') ORDER BY full_name").fetchall())
 
     def pending(self):
         return self._run(pending_absences)

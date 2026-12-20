@@ -13,7 +13,8 @@
       <h1 class="h-page flex items-center gap-2 flex-wrap">{{ p.full_name }}
         {% if p.status=='pending' %}<span class="tag tag-warn">{{ t('pending_badge') }}</span>{% endif %}
         {% if p.status=='frozen' %}<span class="tag tag-acc">{{ t('st_frozen') }}</span>{% endif %}
-        {% if p.status=='left' %}<span class="tag tag-mute">{{ t('st_left') }}</span>{% endif %}
+        {% if p.status=='left' %}<span class="tag tag-mute">{{ t('st_out') }}</span>{% endif %}
+        {% if p.status=='callback' %}<span class="tag tag-mute">{{ t('st_callback') }}</span>{% endif %}
       </h1>
       <div class="sub mt-1">
         {{ p.group_name or t('no_group') }}{% if p.school %} · {{ p.school }}{% endif %} · {{ t('male') if p.gender=='M' else t('female') }}

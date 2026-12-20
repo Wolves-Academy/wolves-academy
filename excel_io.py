@@ -158,6 +158,11 @@ _MONTHS = {m: i for i, m in enumerate(("jan", "feb", "mar", "apr", "may", "jun",
 _EXACT = {"/": "gender", "in/out": "status", "status": "status", "الحالة": "status"}
 MAX_ROWS = 5000
 _OUT = ("out", "left", "خارج", "مغادر", "منسحب")
+# compared with spaces, hyphens and underscores removed (see plan_players)
+_CB = ("cb", "callback", "كولباك")                      # saved as status Callback; Out and Callback both count as not active
+_FRZ = ("frz", "frozen", "freeze", "مجمد", "مجمّد")     # saved as Frozen, with an open freeze like the Freeze button
+_TRIAL = ("tryout", "trial")                            # a trial (Wolves): status active + lead 'trial', how the app marks one
+_NOT_ACTIVE = ("left", "callback")                      # "left" is stored, shown as Out
 _IN = ("in", "active", "داخل", "مستمر", "فعال", "فعّال", "نشط")      # blank = the column has no answer for this row: left as active, as before
 
 
@@ -340,7 +345,8 @@ def plan_players(con, file_storage, filename=None, guess=None):
     for are kept in the notes as "Header: value". A group named in the file that does not exist
     yet is created, never guessed; a blank group is guessed from age only when `guess` is given.
     """
-    from database import norm_name
+    from database import academy_info, norm_name
+    private = academy_info()["model"] == "private"
     meta = {"sheet": "", "other_sheets": []}
     rows = _read_rows(file_storage, filename, meta)
     cols, header, extras, skipped_above = None, None, [], 0
@@ -357,7 +363,7 @@ def plan_players(con, file_storage, filename=None, guess=None):
     gmap = _academy_groups(con)
     names, left_names = set(), set()   # a rejoining player may match a left one; two OUT rows may not match
     for r in con.execute("SELECT full_name, status FROM players").fetchall():
-        (left_names if r["status"] == "left" else names).add(norm_name(r["full_name"]))
+        (left_names if r["status"] in _NOT_ACTIVE else names).add(norm_name(r["full_name"]))
     plan = {"sheet": meta["sheet"], "other_sheets": meta["other_sheets"], "colmap": colmap,
             "extras": [lbl for _, lbl in extras], "rows": [], "skipped": [], "warnings": [],
             "new_groups": {}, "n_nogroup": 0, "n_nogender": 0, "n_short": 0}
@@ -377,19 +383,21 @@ def plan_players(con, file_storage, filename=None, guess=None):
             warn(n, name, "not a player name, row skipped")
             continue
         st = _clean(g("status")).lower().rstrip(".:*?!✓✔ ")
-        # in a column headed IN/OUT only IN keeps a player active: OUT, CB (callback) and any other word are NOT active, and
-        # the original word is kept in the notes so callbacks can still be found. A bare "Status" column often holds other
-        # things (paid, frozen, yes), so there only OUT counts as left. No such column, or a blank cell = active.
-        odd = bool(st) and st not in _OUT and st not in _IN
+        # in a column headed IN/OUT: IN = Active, OUT = Out, CB = Callback, FRZ = Frozen, Tryout = a trial (Wolves), any other
+        # word = Out; the original word is kept in the notes. A bare "Status" column often holds other things (paid, yes),
+        # so there an unknown word stays active. No such column, or a blank cell = active.
+        sk = re.sub(r"[\s_-]+", "", st)
+        trial = private and sk in _TRIAL
+        odd = bool(st) and st not in _OUT and st not in _IN and sk not in _CB and sk not in _FRZ and not trial
         strict = bool(header) and "status" in cols and _clean(header[cols["status"]]).lower().replace(" ", "") == "in/out"
         odd_left = odd and strict
-        status = "left" if st in _OUT or odd_left else "active"
+        status = ("left" if st in _OUT or odd_left else "callback" if sk in _CB else "frozen" if sk in _FRZ else "active")
         key = norm_name(name)
-        if key in names or (status == "left" and key in left_names):
+        if key in names or (status in _NOT_ACTIVE and key in left_names):
             plan["skipped"].append((n, name))
             continue
-        if status != "left" and key in left_names:
-            warn(n, name, "matches a player who left: imported as a new player")
+        if status not in _NOT_ACTIVE and key in left_names:
+            warn(n, name, "matches a player who left or is on callback: imported as a new player")
         raw_birth = g("birth")
         birth = _date(raw_birth)
         age = g("age").translate(_DIGITS).split(".")[0]
@@ -405,7 +413,7 @@ def plan_players(con, file_storage, filename=None, guess=None):
             if not gd.startswith("M") and "ذكر" not in gd:
                 plan["n_nogender"] += 1
         if odd:
-            warn(n, name, f"IN/OUT '{g('status')}' not understood, saved as " + ("not active (kept in notes)" if strict else "active"))
+            warn(n, name, f"IN/OUT '{g('status')}' not understood, saved as " + ("Out (kept in notes)" if strict else "active"))
         phones = {f: _phone(g(f)) for f in ("phone", "guardian_phone", "parent2_phone")}
         for f, p in phones.items():
             if p and not re.fullmatch(r"07\d{8}", p):
@@ -421,7 +429,7 @@ def plan_players(con, file_storage, filename=None, guess=None):
             plan["n_nogroup"] += 1
             if guess:
                 group_id = guess(con, birth, gender)
-        notes = " | ".join(([g("notes")] if g("notes") else []) + ([f"IN/OUT: {_clean(g('status'))}"] if odd_left else []) +
+        notes = " | ".join(([g("notes")] if g("notes") else []) + ([f"IN/OUT: {_clean(g('status'))}"] if strict and st and st not in _IN and st not in _OUT else []) +
                            [f"{lbl}: {row[i].strip()}" for i, lbl in extras if i < len(row) and row[i].strip()])
         parts = name.split()
         plan["n_short"] += len(parts) < 3          # a count in the preview, not a rejection: real sheets have "Jana Dabbas"
@@ -431,8 +439,8 @@ def plan_players(con, file_storage, filename=None, guess=None):
             "school": g("school"), "phone": phones["phone"], "guardian_name": g("guardian_name"),
             "guardian_phone": phones["guardian_phone"], "parent2_name": g("parent2_name"),
             "parent2_phone": phones["parent2_phone"], "group_id": group_id, "group_new": group_new,
-            "notes": notes, "status": status, "group_label": gname})
-        (left_names if status == "left" else names).add(key)
+            "notes": notes, "status": status, "group_label": gname, "lead": "trial" if trial else ""})
+        (left_names if status in _NOT_ACTIVE else names).add(key)
     return plan
 
 
@@ -443,14 +451,18 @@ def commit_players(con, plan):
     with atomic(con):
         for gk, gname in plan["new_groups"].items():
             made[gk] = con.execute("INSERT INTO groups (name_ar,name_en) VALUES (?,?)", (gname, gname)).lastrowid
+        today = date.today().isoformat()
         for r in plan["rows"]:
-            con.execute(
+            pid = con.execute(
                 "INSERT INTO players (full_name,first_name,middle_name,last_name,birth_date,gender,school,phone,"
-                "guardian_name,guardian_phone,parent2_name,parent2_phone,group_id,join_date,notes,status) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "guardian_name,guardian_phone,parent2_name,parent2_phone,group_id,join_date,notes,status,lead,frozen_at) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (r["name"], r["first"], r["middle"], r["last"], r["birth"], r["gender"], r["school"], r["phone"],
                  r["guardian_name"], r["guardian_phone"], r["parent2_name"], r["parent2_phone"],
-                 r["group_id"] or made.get(r["group_new"]), date.today().isoformat(), r["notes"], r["status"]))
+                 r["group_id"] or made.get(r["group_new"]), today, r["notes"], r["status"], r.get("lead", ""),
+                 today if r["status"] == "frozen" else None)).lastrowid
+            if r["status"] == "frozen":     # same as the Freeze button: an open freeze from today, so the calendar and the daily sync agree
+                con.execute("INSERT INTO player_freezes (player_id, start_date) VALUES (?,?)", (pid, today))
     return len(plan["rows"]), len(made)
 
 

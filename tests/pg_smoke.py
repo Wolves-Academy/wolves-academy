@@ -70,13 +70,19 @@ assert "coach_days" not in pub or True
 # import: plan writes nothing, commit is all-or-nothing on Postgres (autocommit connection + atomic())
 import io
 import excel_io
-data = "Player Name,group,/,IN/OUT,BRDY MM/DD/YY,Family Phone#\nImp One,GX,F,IN,25-Apr-13,797437050\nImp Two,GX,M,OUT,04/25/13,\n"
+data = "Player Name,group,/,IN/OUT,BRDY MM/DD/YY,Family Phone#\nImp One,GX,F,IN,25-Apr-13,797437050\nImp Two,GX,M,OUT,04/25/13,\nImp Cb,GX,M,CB,04/25/13,\nImp Frz,GX,M,FRZ,04/25/13,\nImp Try,GX,M,Tryout,04/25/13,\n"
 with db.use_academy("wolves"):
     con = db.get_db()
     n0 = con.execute("SELECT COUNT(*) c FROM players").fetchone()["c"]
     plan = excel_io.plan_players(con, io.BytesIO(data.encode()), "x.csv")
-    assert con.execute("SELECT COUNT(*) c FROM players").fetchone()["c"] == n0 and len(plan["rows"]) == 2
-    assert excel_io.commit_players(con, plan) == (2, 1)
+    assert con.execute("SELECT COUNT(*) c FROM players").fetchone()["c"] == n0 and len(plan["rows"]) == 5
+    assert excel_io.commit_players(con, plan) == (5, 1)
+    assert con.execute("SELECT status FROM players WHERE full_name='Imp Cb'").fetchone()["status"] == "callback"
+    db.sync_freeze_status(con, force=True)
+    f = con.execute("SELECT p.status, p.frozen_at, (SELECT COUNT(*) FROM player_freezes x WHERE x.player_id=p.id AND x.end_date IS NULL) nf FROM players p WHERE p.full_name='Imp Frz'").fetchone()
+    assert (f["status"], f["nf"]) == ("frozen", 1) and f["frozen_at"], dict(f)       # FRZ: frozen with one open freeze, kept by the daily sync
+    t = con.execute("SELECT status, lead FROM players WHERE full_name='Imp Try'").fetchone()
+    assert (t["status"], t["lead"]) == ("active", "trial"), dict(t)                  # Tryout on a private-session academy is a trial
     r = con.execute("SELECT p.gender, p.birth_date, p.guardian_phone, p.status, g.name_en FROM players p JOIN groups g ON g.id=p.group_id WHERE p.full_name='Imp One'").fetchone()
     assert (r["gender"], r["birth_date"], r["guardian_phone"], r["status"], r["name_en"]) == ("F", "2013-04-25", "0797437050", "active", "GX"), dict(r)
     g0 = con.execute("SELECT COUNT(*) c FROM groups").fetchone()["c"]
