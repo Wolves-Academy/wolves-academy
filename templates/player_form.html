@@ -29,6 +29,12 @@
         <label class="field"><span class="label">{{ t('wp_school') }}</span>
           <input name="school" list="schoolList" value="{{ val('school') }}" class="inp" autocomplete="off" placeholder="{{ t('wp_school_ph') }}">
           <datalist id="schoolList">{% for sc in schools %}<option value="{{ sc }}">{% endfor %}</datalist></label>
+        {% if academy.model == 'private' %}{% set tid = (form.get('team_id') if form and form.get('team_id') is not none else (player.team_id if player else '')) %}
+        <label class="field"><span class="label">{{ t('x_team') }}</span>
+          <select name="team_id" class="inp"><option value="">-</option>
+            {% for tm in wops.teams() %}<option value="{{ tm.id }}" {% if tid|string == tm.id|string %}selected{% endif %}>{{ tm.name }}</option>{% endfor %}</select>
+          <input name="team_new" value="{{ (form.get('team_new') if form else '') or '' }}" class="inp mt-1" autocomplete="off" placeholder="{{ t('x_team_new') }}"></label>
+        {% endif %}
         <label class="field"><span class="label">{{ t('gender') }}</span>
           <select name="gender" id="gender" class="inp">
             <option value="M" {% if val('gender', 'M') == 'M' %}selected{% endif %}>{{ t('male') }}</option>

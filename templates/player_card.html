@@ -17,7 +17,7 @@
         {% if p.status=='callback' %}<span class="tag tag-mute">{{ t('st_callback') }}</span>{% endif %}
       </h1>
       <div class="sub mt-1">
-        {{ p.group_name or t('no_group') }}{% if p.school %} · {{ p.school }}{% endif %} · {{ t('male') if p.gender=='M' else t('female') }}
+        {{ p.group_name or t('no_group') }}{% if p.school %} · {{ p.school }}{% endif %}{% if p.team_name %} · {{ p.team_name }}{% endif %} · {{ t('male') if p.gender=='M' else t('female') }}
         {% if p.birth_date %}{% set age = (today[:4]|int) - (p.birth_date[:4]|int) - (1 if today[5:] < p.birth_date[5:] else 0) %}
         · {{ t('born') }} {{ dm(p.birth_date) }} <span class="num">{{ p.birth_date[:4] }}</span> · {{ t('wp_age', n=age) }}{% endif %}
       </div>

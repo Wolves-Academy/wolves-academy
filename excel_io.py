@@ -346,6 +346,7 @@ def plan_players(con, file_storage, filename=None, guess=None):
     yet is created, never guessed; a blank group is guessed from age only when `guess` is given.
     """
     from database import academy_info, norm_name
+    from team_names import canon
     private = academy_info()["model"] == "private"
     meta = {"sheet": "", "other_sheets": []}
     rows = _read_rows(file_storage, filename, meta)
@@ -360,6 +361,8 @@ def plan_players(con, file_storage, filename=None, guess=None):
     if header:
         extras = [(i, _clean(c)) for i, c in enumerate(header) if _clean(c) and i not in cols.values()]
     colmap = [(_clean(header[i]), f) for f, i in cols.items()] if header else []
+    # Wolves: a "Team" / "Club" column also sets the player's team (the "Team: x" note is kept too)
+    team_i = next((i for i, lbl in extras if private and lbl.lower() in ("team", "club", "team name", "فريق", "الفريق", "نادي", "النادي")), None)
     gmap = _academy_groups(con)
     names, left_names = set(), set()   # a rejoining player may match a left one; two OUT rows may not match
     for r in con.execute("SELECT full_name, status, notes FROM players").fetchall():
@@ -442,7 +445,8 @@ def plan_players(con, file_storage, filename=None, guess=None):
             "school": g("school"), "phone": phones["phone"], "guardian_name": g("guardian_name"),
             "guardian_phone": phones["guardian_phone"], "parent2_name": g("parent2_name"),
             "parent2_phone": phones["parent2_phone"], "group_id": group_id, "group_new": group_new,
-            "notes": notes, "status": status, "group_label": gname, "lead": "trial" if trial else ""})
+            "notes": notes, "status": status, "group_label": gname, "lead": "trial" if trial else "",
+            "team": canon(row[team_i]) if team_i is not None and team_i < len(row) else ""})
         (left_names if status in _NOT_ACTIVE else names).add(key)
     return plan
 
@@ -455,15 +459,16 @@ def commit_players(con, plan):
         for gk, gname in plan["new_groups"].items():
             made[gk] = con.execute("INSERT INTO groups (name_ar,name_en) VALUES (?,?)", (gname, gname)).lastrowid
         today = date.today().isoformat()
+        from database import team_id
         for r in plan["rows"]:
             pid = con.execute(
                 "INSERT INTO players (full_name,first_name,middle_name,last_name,birth_date,gender,school,phone,"
-                "guardian_name,guardian_phone,parent2_name,parent2_phone,group_id,join_date,notes,status,lead,frozen_at) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "guardian_name,guardian_phone,parent2_name,parent2_phone,group_id,join_date,notes,status,lead,frozen_at,team_id) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (r["name"], r["first"], r["middle"], r["last"], r["birth"], r["gender"], r["school"], r["phone"],
                  r["guardian_name"], r["guardian_phone"], r["parent2_name"], r["parent2_phone"],
                  r["group_id"] or made.get(r["group_new"]), today, r["notes"], r["status"], r.get("lead", ""),
-                 today if r["status"] == "frozen" else None)).lastrowid
+                 today if r["status"] == "frozen" else None, team_id(con, r.get("team")))).lastrowid
             if r["status"] == "frozen":     # same as the Freeze button: an open freeze from today, so the calendar and the daily sync agree
                 con.execute("INSERT INTO player_freezes (player_id, start_date) VALUES (?,?)", (pid, today))
     return len(plan["rows"]), len(made)

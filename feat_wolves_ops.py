@@ -92,8 +92,11 @@ def save_form_fields(con, pid, f):
         ref = hit["id"] if hit and hit["id"] != pid else None
         if hit:
             name = hit["full_name"]
-    con.execute("UPDATE players SET source=?, referred_by_id=?, referred_by_name=?, lead=? WHERE id=?",
-                (src, ref, name, "trial" if f.get("lead_trial") else "", pid))
+    tid = f.get("team_id") or ""
+    tid = db.team_id(con, f.get("team_new")) if (f.get("team_new") or "").strip() else (
+        int(tid) if tid.isdigit() and con.execute("SELECT 1 FROM teams WHERE id=?", (int(tid),)).fetchone() else None)
+    con.execute("UPDATE players SET source=?, referred_by_id=?, referred_by_name=?, lead=?, team_id=? WHERE id=?",
+                (src, ref, name, "trial" if f.get("lead_trial") else "", tid, pid))
     con.commit()
 
 
@@ -271,6 +274,9 @@ class _Ops:
     def people(self):
         return self._run(lambda c: c.execute(
             "SELECT id, full_name FROM players WHERE status NOT IN ('left','callback') ORDER BY full_name").fetchall())
+
+    def teams(self):
+        return self._run(lambda c: c.execute("SELECT id, name FROM teams ORDER BY name").fetchall())
 
     def pending(self):
         return self._run(pending_absences)

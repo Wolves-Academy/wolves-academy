@@ -97,6 +97,19 @@ with db.use_academy("wolves"):
         pass
     assert con.execute("SELECT COUNT(*) c FROM groups").fetchone()["c"] == g0, "group not rolled back on Postgres"
     assert not con.execute("SELECT 1 FROM players WHERE full_name='Bad A'").fetchone(), "player not rolled back on Postgres"
+    # Teams: import fills team_id through the merge map; the generated backfill SQL (run by hand on the live DB) works twice
+    tp = excel_io.plan_players(con, io.BytesIO(b"Player Name,Team\nImp Tm,Orthodxi\nImp Tm2,no club\n"), "t.csv")
+    excel_io.commit_players(con, tp)
+    assert con.execute("SELECT t.name FROM players p JOIN teams t ON t.id=p.team_id WHERE p.full_name='Imp Tm'").fetchone()["name"] == "Orthodox Club"
+    assert con.execute("SELECT team_id FROM players WHERE full_name='Imp Tm2'").fetchone()["team_id"] is None
+    for i, tm in enumerate(("Ortho", "FUH", "no club", "Tiger", "tiger ", "Jordan Stars")):
+        con.execute("INSERT INTO players (full_name, status, join_date, notes) VALUES (?, 'left', '2026-01-01', ?)", (f"BF {i}", f"IN/OUT: CB | Team: {tm} | School Name: x"))
+    sql = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools", "team_backfill.sql"), encoding="utf-8").read()
+    for _ in range(2):                                   # safe to run twice
+        con.raw.execute(sql)
+        got = {r["full_name"]: r["name"] for r in con.execute("SELECT p.full_name, t.name FROM players p LEFT JOIN teams t ON t.id=p.team_id WHERE p.full_name LIKE 'BF %'").fetchall()}
+        assert got == {"BF 0": "Orthodox Club", "BF 1": "Fuheis", "BF 2": None, "BF 3": "Tiger", "BF 4": "Tiger", "BF 5": "Jordan Stars"}, got
+    assert con.execute("SELECT COUNT(*) c FROM teams WHERE lower(name) IN ('tiger','orthodox club')").fetchone()["c"] == 2
     con.close()
 with db.use_academy("amman"):
     con = db.get_db()

@@ -236,6 +236,10 @@ CREATE TABLE IF NOT EXISTS login_attempts (
     key TEXT NOT NULL,
     at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS teams (          -- Wolves clubs / teams (players.team_id)
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE
+);
 CREATE TABLE IF NOT EXISTS player_freezes (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     player_id INTEGER NOT NULL REFERENCES players(id),
@@ -281,7 +285,7 @@ _SUM_EQ = re.compile(r"SUM\(\s*([\w.]+)\s*=\s*'([^']*)'\s*\)", re.I)
 _TABLES = ("coach_attendance", "checkin_tokens", "coach_logins", "salary_payouts", "player_freezes",
            "subscriptions", "attendance", "payments", "settings", "expenses", "players", "coaches",
            "groups", "events", "login_attempts", "packages", "trials", "makeups", "coach_days",
-           "wa_sends", "wa_send_items")
+           "wa_sends", "wa_send_items", "teams")
 _TABLE_RE = re.compile(r"(?<![\w.])(" + "|".join(_TABLES) + r")(?!\w)")
 
 # Feature modules add their own tables/migrations through this registry (see feat_*.py):
@@ -696,7 +700,7 @@ def _migrate(con):
     if "slots" not in cols:
         con.execute("ALTER TABLE players ADD COLUMN slots TEXT DEFAULT ''")
     for col, ddl in (("lead", "TEXT DEFAULT ''"), ("source", "TEXT DEFAULT ''"), ("referred_by_id", "INTEGER"),
-                     ("referred_by_name", "TEXT DEFAULT ''")):
+                     ("referred_by_name", "TEXT DEFAULT ''"), ("team_id", "INTEGER")):     # team_id: Wolves club / team (teams table)
         if col not in cols:                     # intake / trial / referral tracking (additive)
             con.execute(f"ALTER TABLE players ADD COLUMN {col} {ddl}")
     if "method" not in _columns(con, "coach_attendance"):
@@ -1988,6 +1992,16 @@ def weekly_cash(con, weeks=8, settings=None):
 def norm_name(name):
     """Name as compared for duplicates: case and extra spaces do not matter."""
     return " ".join((name or "").split()).casefold()
+
+
+def team_id(con, name):
+    """The id of the team a name means (team_names merge map, case-insensitive); created when new. None = no team."""
+    from team_names import canon
+    name = canon(name)
+    if not name:
+        return None
+    row = con.execute("SELECT id FROM teams WHERE LOWER(name)=?", (name.lower(),)).fetchone()
+    return row["id"] if row else con.execute("INSERT INTO teams (name) VALUES (?)", (name,)).lastrowid
 
 
 def find_duplicate_player(con, full_name, exclude_id=None):

@@ -894,7 +894,8 @@ def player_card(pid):
     con = db.get_db()
     gcol = "COALESCE(NULLIF(g.name_en,''), g.name_ar)" if current_lang() == "en" else "COALESCE(NULLIF(g.name_ar,''), g.name_en)"
     p = con.execute(
-        f"SELECT p.*, {gcol} AS group_name FROM players p LEFT JOIN groups g ON g.id=p.group_id WHERE p.id=?",
+        f"SELECT p.*, {gcol} AS group_name, tm.name AS team_name FROM players p LEFT JOIN groups g ON g.id=p.group_id "
+        "LEFT JOIN teams tm ON tm.id=p.team_id WHERE p.id=?",
         (pid,)).fetchone()
     if not p:
         con.close()
