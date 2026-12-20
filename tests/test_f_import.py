@@ -230,6 +230,16 @@ def gate_edges():
     p = plan(_csv("Player Name,Status\nBare Cb,CB\n"))
     check(p["rows"][0]["status"] == "callback", "CB in a bare Status column is callback too")
     check(db.find_duplicate_player(con, "Cb Kid One") is None and db.find_duplicate_player(con, "In Kid Z"), "callback counts as not active, like out")
+    # IN for someone on callback = a rejoin: warned, imported as a new player (this is what tells Callback from Active in the dedupe)
+    con.execute("INSERT INTO players (full_name, status, join_date) VALUES ('Plain Cb Kid','callback','2020-01-01')")
+    con.commit()
+    p = plan(_csv("Player Name,IN/OUT\nPlain Cb Kid,IN\nPlain Cb Kid,CB\n"))
+    check(len(p["rows"]) == 1 and p["rows"][0]["status"] == "active" and any("left or is on callback" in w[2] for w in p["warnings"]), f"IN over a callback is a rejoin: {p['warnings']}")
+    # rows an EARLIER import of the same sheet left as Out (word kept in notes) are never added a second time, whatever the word now means
+    con.execute("INSERT INTO players (full_name, status, join_date, notes) VALUES ('Old Frz Kid','left','2020-01-01','IN/OUT: FRZ'), ('Old Try Kid','left','2020-01-01','IN/OUT: Tryout')")
+    con.commit()
+    p = plan(_csv("Player Name,IN/OUT\nOld Frz Kid,FRZ\nOld Try Kid,Tryout\n"))
+    check(not p["rows"] and len(p["skipped"]) == 2, f"re-import does not duplicate earlier imported rows: {p['rows']}")
     # junk rows, repeated header, OUT with spaces, OUT duplicates inside the file and on re-import
     p = plan(_csv("Player Name,IN / OUT\nOmar Out,OUT\nOmar Out,OUT\nTotal,\n650,\nPlayer Name,\nIn Kid,IN\n"))
     names = [(r["name"], r["status"]) for r in p["rows"]]
@@ -346,7 +356,7 @@ def gate_status():
         con.close()
     c = login("amman")
     page = get(c, "/renewals?tab=none").get_data(as_text=True)
-    check("Callback Owes" in page and "Out Owes" in page and ">Left<" not in page, "no-subscription tab: Out / Callback labels, no 'Left'")
+    check("Callback Owes" in page and "Out Owes" in page and ">Left<" not in page and ">Callback<" in page and ">Out<" in page, "no-subscription tab: Out / Callback labels, no 'Left'")
     return "GATE_IMPORT_STATUS_OK"
 
 

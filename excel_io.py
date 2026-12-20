@@ -161,7 +161,7 @@ _OUT = ("out", "left", "خارج", "مغادر", "منسحب")
 # compared with spaces, hyphens and underscores removed (see plan_players)
 _CB = ("cb", "callback", "كولباك")                      # saved as status Callback; Out and Callback both count as not active
 _FRZ = ("frz", "frozen", "freeze", "مجمد", "مجمّد")     # saved as Frozen, with an open freeze like the Freeze button
-_TRIAL = ("tryout", "trial")                            # a trial (Wolves): status active + lead 'trial', how the app marks one
+_TRIAL = ("tryout", "trial", "تجريبي")                            # a trial (Wolves): status active + lead 'trial', how the app marks one
 _NOT_ACTIVE = ("left", "callback")                      # "left" is stored, shown as Out
 _IN = ("in", "active", "داخل", "مستمر", "فعال", "فعّال", "نشط")      # blank = the column has no answer for this row: left as active, as before
 
@@ -362,8 +362,11 @@ def plan_players(con, file_storage, filename=None, guess=None):
     colmap = [(_clean(header[i]), f) for f, i in cols.items()] if header else []
     gmap = _academy_groups(con)
     names, left_names = set(), set()   # a rejoining player may match a left one; two OUT rows may not match
-    for r in con.execute("SELECT full_name, status FROM players").fetchall():
-        (left_names if r["status"] in _NOT_ACTIVE else names).add(norm_name(r["full_name"]))
+    for r in con.execute("SELECT full_name, status, notes FROM players").fetchall():
+        # a row an earlier import of this sheet left behind (its "IN/OUT: word" note) counts as already there, whatever its
+        # status, so importing the sheet again never adds a second copy
+        again = r["status"] in _NOT_ACTIVE and "IN/OUT:" not in (r["notes"] or "")
+        (left_names if again else names).add(norm_name(r["full_name"]))
     plan = {"sheet": meta["sheet"], "other_sheets": meta["other_sheets"], "colmap": colmap,
             "extras": [lbl for _, lbl in extras], "rows": [], "skipped": [], "warnings": [],
             "new_groups": {}, "n_nogroup": 0, "n_nogender": 0, "n_short": 0}
