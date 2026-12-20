@@ -104,11 +104,19 @@ with db.use_academy("wolves"):
     assert con.execute("SELECT team_id FROM players WHERE full_name='Imp Tm2'").fetchone()["team_id"] is None
     for i, tm in enumerate(("Ortho", "FUH", "no club", "Tiger", "tiger ", "Jordan Stars")):
         con.execute("INSERT INTO players (full_name, status, join_date, notes) VALUES (?, 'left', '2026-01-01', ?)", (f"BF {i}", f"IN/OUT: CB | Team: {tm} | School Name: x"))
+    tiger = db.team_id(con, "Tiger")
+    con.execute("INSERT INTO players (full_name, status, join_date, notes, team_id) VALUES ('BF Set', 'left', '2026-01-01', 'Team: Ortho', ?)", (tiger,))   # already has a team: left alone
+    for i, nt in enumerate(("Team: AU | x", "Old Team: Ortho", "Team: Al\u00a0Ahli | y", "IN/OUT: CB | Team: No  Club", "Team: N/A", "Plain notes", "Team:Ortho")):
+        con.execute("INSERT INTO players (full_name, status, join_date, notes) VALUES (?, 'left', '2026-01-01', ?)", (f"BN {i}", nt))
+    notes0 = {r["full_name"]: r["notes"] for r in con.execute("SELECT full_name, notes FROM players").fetchall()}
     sql = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools", "team_backfill.sql"), encoding="utf-8").read()
     for _ in range(2):                                   # safe to run twice
         con.raw.execute(sql)
         got = {r["full_name"]: r["name"] for r in con.execute("SELECT p.full_name, t.name FROM players p LEFT JOIN teams t ON t.id=p.team_id WHERE p.full_name LIKE 'BF %'").fetchall()}
-        assert got == {"BF 0": "Orthodox Club", "BF 1": "Fuheis", "BF 2": None, "BF 3": "Tiger", "BF 4": "Tiger", "BF 5": "Jordan Stars"}, got
+        assert got == {"BF 0": "Orthodox Club", "BF 1": "Fuheis", "BF 2": None, "BF 3": "Tiger", "BF 4": "Tiger", "BF 5": "Jordan Stars", "BF Set": "Tiger"}, got
+        got = {r["full_name"]: r["name"] for r in con.execute("SELECT p.full_name, t.name FROM players p LEFT JOIN teams t ON t.id=p.team_id WHERE p.full_name LIKE 'BN %' OR p.full_name='BF Set'").fetchall()}
+        assert got == {"BF Set": "Tiger", "BN 0": "Amman United", "BN 1": None, "BN 2": "Al Ahli", "BN 3": None, "BN 4": None, "BN 5": None, "BN 6": None}, got
+        assert {r["full_name"]: r["notes"] for r in con.execute("SELECT full_name, notes FROM players").fetchall()} == notes0, "backfill must not touch notes"
     assert con.execute("SELECT COUNT(*) c FROM teams WHERE lower(name) IN ('tiger','orthodox club')").fetchone()["c"] == 2
     con.close()
 with db.use_academy("amman"):

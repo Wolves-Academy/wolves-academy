@@ -79,22 +79,27 @@ def form_error(f, player):
     return trial and f.get("source") not in SOURCES
 
 
+def _int_id(s):
+    """A posted id as an int, or None (ASCII digits only, so '²' or a 40-digit string cannot raise)."""
+    s = (s or "").strip()
+    return int(s) if s.isascii() and s.isdigit() and len(s) < 10 else None
+
+
 def save_form_fields(con, pid, f):
     src = f.get("source") if f.get("source") in SOURCES else ""
     name = " ".join((f.get("referred_by_name") or "").split())[:80]
     ref = None
     if name:
-        rid = f.get("referred_by_id") or ""
-        hit = con.execute("SELECT id, full_name FROM players WHERE id=?", (int(rid),)).fetchone() \
-            if rid.isdigit() else None
+        rid = _int_id(f.get("referred_by_id"))
+        hit = con.execute("SELECT id, full_name FROM players WHERE id=?", (rid,)).fetchone() if rid else None
         if not hit or hit["full_name"].strip().lower() != name.lower():
             hit = db.find_duplicate_player(con, name)
         ref = hit["id"] if hit and hit["id"] != pid else None
         if hit:
             name = hit["full_name"]
-    tid = f.get("team_id") or ""
+    tid = _int_id(f.get("team_id"))
     tid = db.team_id(con, f.get("team_new")) if (f.get("team_new") or "").strip() else (
-        int(tid) if tid.isdigit() and con.execute("SELECT 1 FROM teams WHERE id=?", (int(tid),)).fetchone() else None)
+        tid if tid and con.execute("SELECT 1 FROM teams WHERE id=?", (tid,)).fetchone() else None)
     con.execute("UPDATE players SET source=?, referred_by_id=?, referred_by_name=?, lead=?, team_id=? WHERE id=?",
                 (src, ref, name, "trial" if f.get("lead_trial") else "", tid, pid))
     con.commit()

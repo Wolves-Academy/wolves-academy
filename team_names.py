@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """Team (club) names: ONE merge map from the spellings seen in the Wolves sheet to the real team.
 Change a merge here only; tools/team_backfill.sql is generated from it (tests fail if the two drift)."""
+import re
 
 TEAM_MERGE = {
     "Orthodox Club": ("Ortho", "Orthodox Club", "Orthodox club", "Orthodxi", "Orthodox"),
@@ -9,13 +10,14 @@ TEAM_MERGE = {
     "Amman United": ("United", "Amman United", "AU"),
     "New English": ("NES", "New English"),
 }      # not listed (AA, Tiger, Alriyadi, Muqawileen, ABS, CMS, Jordan Stars ...): its own team, as written
-NO_TEAM = ("no club", "no team", "none", "-")
+NO_TEAM = ("no club", "no team", "none", "-", "n/a", "?")
+_BLANKS = r"\s\u00a0\u200b-\u200f\u202a-\u202e\ufeff"     # spaces and the invisible marks a WhatsApp / Word paste leaves (same escapes work in Python re and Postgres regex)
 _ALIAS = {a.lower(): c for c, al in TEAM_MERGE.items() for a in al}
 
 
 def canon(raw):
     """The team a sheet / form value means: merged spelling, as written, or '' for no team."""
-    name = " ".join(str(raw if raw is not None else "").split())
+    name = " ".join(re.sub("[" + _BLANKS + "]", " ", str(raw if raw is not None else "")).split())
     return "" if not name or name.lower() in NO_TEAM else _ALIAS.get(name.lower(), name)
 
 
@@ -37,18 +39,18 @@ INSERT INTO _alias VALUES
     {alias};
 
 CREATE TEMP TABLE _raw ON COMMIT DROP AS
-  SELECT id, btrim(substring(notes from 'Team: ([^|]*)')) AS raw
-  FROM wolves.players WHERE team_id IS NULL AND notes LIKE '%Team: %';
+  SELECT id, btrim(regexp_replace(substring(notes from '(?:^|\\| )Team: ([^|]*)'), '[{_BLANKS}]+', ' ', 'g')) AS raw
+  FROM wolves.players WHERE team_id IS NULL AND notes ~ '(^|\\| )Team: ';
 
 CREATE TEMP TABLE _c ON COMMIT DROP AS
-  SELECT r.id, COALESCE(a.team, regexp_replace(r.raw, '\\s+', ' ', 'g')) AS team
-  FROM _raw r LEFT JOIN _alias a ON a.alias = lower(regexp_replace(r.raw, '\\s+', ' ', 'g'))
+  SELECT r.id, COALESCE(a.team, r.raw) AS team
+  FROM _raw r LEFT JOIN _alias a ON a.alias = lower(r.raw)
   WHERE r.raw <> '' AND lower(r.raw) NOT IN ({none});
 
 INSERT INTO wolves.teams (name)
   SELECT DISTINCT ON (lower(team)) team FROM _c
   WHERE NOT EXISTS (SELECT 1 FROM wolves.teams t WHERE lower(t.name) = lower(_c.team))
-  ORDER BY lower(team), team;
+  ORDER BY lower(team), team COLLATE "C";
 
 UPDATE wolves.players p SET team_id = t.id
   FROM _c JOIN wolves.teams t ON lower(t.name) = lower(_c.team)
@@ -57,5 +59,6 @@ UPDATE wolves.players p SET team_id = t.id
 -- players per team after the run
 SELECT t.name AS team, count(*) AS players FROM wolves.players p JOIN wolves.teams t ON t.id = p.team_id GROUP BY 1 ORDER BY 2 DESC, 1;
 
+-- to preview first: change the last line COMMIT to ROLLBACK, read the counts, then run it again with COMMIT.
 COMMIT;
 """

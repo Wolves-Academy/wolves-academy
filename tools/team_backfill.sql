@@ -23,18 +23,18 @@ INSERT INTO _alias VALUES
     ('new english', 'New English');
 
 CREATE TEMP TABLE _raw ON COMMIT DROP AS
-  SELECT id, btrim(substring(notes from 'Team: ([^|]*)')) AS raw
-  FROM wolves.players WHERE team_id IS NULL AND notes LIKE '%Team: %';
+  SELECT id, btrim(regexp_replace(substring(notes from '(?:^|\| )Team: ([^|]*)'), '[\s\u00a0\u200b-\u200f\u202a-\u202e\ufeff]+', ' ', 'g')) AS raw
+  FROM wolves.players WHERE team_id IS NULL AND notes ~ '(^|\| )Team: ';
 
 CREATE TEMP TABLE _c ON COMMIT DROP AS
-  SELECT r.id, COALESCE(a.team, regexp_replace(r.raw, '\s+', ' ', 'g')) AS team
-  FROM _raw r LEFT JOIN _alias a ON a.alias = lower(regexp_replace(r.raw, '\s+', ' ', 'g'))
-  WHERE r.raw <> '' AND lower(r.raw) NOT IN ('no club', 'no team', 'none', '-');
+  SELECT r.id, COALESCE(a.team, r.raw) AS team
+  FROM _raw r LEFT JOIN _alias a ON a.alias = lower(r.raw)
+  WHERE r.raw <> '' AND lower(r.raw) NOT IN ('no club', 'no team', 'none', '-', 'n/a', '?');
 
 INSERT INTO wolves.teams (name)
   SELECT DISTINCT ON (lower(team)) team FROM _c
   WHERE NOT EXISTS (SELECT 1 FROM wolves.teams t WHERE lower(t.name) = lower(_c.team))
-  ORDER BY lower(team), team;
+  ORDER BY lower(team), team COLLATE "C";
 
 UPDATE wolves.players p SET team_id = t.id
   FROM _c JOIN wolves.teams t ON lower(t.name) = lower(_c.team)
@@ -43,4 +43,5 @@ UPDATE wolves.players p SET team_id = t.id
 -- players per team after the run
 SELECT t.name AS team, count(*) AS players FROM wolves.players p JOIN wolves.teams t ON t.id = p.team_id GROUP BY 1 ORDER BY 2 DESC, 1;
 
+-- to preview first: change the last line COMMIT to ROLLBACK, read the counts, then run it again with COMMIT.
 COMMIT;
