@@ -8,8 +8,14 @@
   {% elif dup %}<div class="sheet px-4 py-3 text-warn font-semibold" role="status">{{ t('wa_dup') }}</div>{% endif %}
   <section class="sheet">
     <div class="sheet-hd"><h2 class="h-sec">{{ g.name_ar if lang == 'ar' else (g.name_en or g.name_ar) }} · {{ tpl.name }}</h2><span class="tag tag-acc">{{ t('wa_cat_' ~ tpl.category) }}</span></div>
+    <form method="post" action="/whatsapp/preview" class="sheet-bd flex gap-2 items-center flex-wrap">
+      <input type="hidden" name="group_id" value="{{ g.id }}"><input type="hidden" name="template" value="{{ tpl.name }}">
+      <input type="hidden" name="details" value="{{ details }}">
+      <span class="label">{{ t('wa_to') }}</span>
+      {% for a in ['parents', 'players'] %}<button name="audience" value="{{ a }}" class="da-tab {{ 'on' if audience == a }}" aria-pressed="{{ 'true' if audience == a else 'false' }}">{{ t('wa_to_' ~ a) }}</button>{% endfor %}
+    </form>
     <div class="sheet-bd grid grid-cols-3 gap-3">
-      <div><div class="label">{{ t('wa_recipients') }}</div><div class="num font-bold" id="waN">{{ send|length }}</div></div>
+      <div><div class="label">{{ t('wa_recipients') }} · {{ t('wa_to_' ~ audience) }}</div><div class="num font-bold" id="waN">{{ send|length }}</div></div>
       <div><div class="label">{{ t('wa_per_msg') }}</div><div class="num font-bold" dir="ltr">${{ '%.4f'|format(rate) }}</div></div>
       <div><div class="label">{{ t('wa_total') }} ({{ t('wa_usd') }})</div><div class="num font-bold" dir="ltr" id="waTotal">${{ '%.4f'|format(total) }}</div></div>
     </div>
@@ -20,6 +26,7 @@
       <form method="post" action="/whatsapp/send">
         <input type="hidden" name="group_id" value="{{ g.id }}"><input type="hidden" name="template" value="{{ tpl.name }}">
         <input type="hidden" name="confirm" value="{{ token }}"><input type="hidden" name="details" value="{{ details }}">
+        <input type="hidden" name="audience" value="{{ audience }}">
         <button class="btn btn-ink btn-sm">{{ icon('send','w-4 h-4') }}{{ t('wa_send_n', n=send|length) }}</button>
       </form>
       {% elif capped %}<span class="text-bad">{{ t('wa_capped', n=max_n) }}</span>

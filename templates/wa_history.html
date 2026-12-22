@@ -7,7 +7,7 @@
     <a href="/whatsapp" class="btn btn-line btn-sm ms-auto">{{ t('wa_back') }}</a></div>
   {% if send %}
   <section class="sheet">
-    <div class="sheet-hd"><h2 class="h-sec">{{ send.group_name }} · {{ send.template_name }}</h2><span class="tag tag-acc">{{ t('wa_cat_' ~ send.category) }}</span></div>
+    <div class="sheet-hd"><h2 class="h-sec">{{ send.group_name }} · {{ send.template_name }} · {{ t('wa_to_' ~ (send.audience or 'parents')) }}</h2><span class="tag tag-acc">{{ t('wa_cat_' ~ send.category) }}</span></div>
     <div class="sheet-bd grid grid-cols-4 gap-3">
       <div><div class="label">{{ t('wa_sent') }}</div><div class="num font-bold">{{ send.sent }}</div></div>
       <div><div class="label">{{ t('wa_failed') }}</div><div class="num font-bold">{{ send.failed }}</div></div>
@@ -24,7 +24,7 @@
   {% else %}
   <section class="sheet"><div class="rows">
     {% for s in sends %}
-    <a class="row" href="/whatsapp/history/{{ s.id }}"><span class="flex-1">{{ s.group_name }} · {{ s.template_name }}</span>
+    <a class="row" href="/whatsapp/history/{{ s.id }}"><span class="flex-1">{{ s.group_name }} · {{ s.template_name }} · {{ t('wa_to_' ~ (s.audience or 'parents')) }}</span>
       <span class="sub num">{{ s.created_at[:16] }}</span><span class="num">{{ s.sent }}/{{ s.recipients }}</span>
       <span class="num sub" dir="ltr">${{ '%.4f'|format(s.est_cost) }}</span></a>
     {% else %}<div class="empty">{{ t('wa_history_none') }}</div>{% endfor %}
