@@ -11,5 +11,15 @@
     <button class="btn btn-ink">{{ t('save') }}</button>
     <div class="sub">{{ t('sf_me_hint') }}</div>
   </div></form>
+  <form method="post" action="/staff/password" class="sheet"><div class="sheet-bd grid gap-3">
+    <h2 class="h-sec">{{ t('sf_change_pw') }}</h2>
+    <input type="text" name="username" value="{{ row.username }}" autocomplete="username" hidden>
+    <label class="field"><span class="label">{{ t('sf_current_pw') }}</span><input name="current" type="password" required autocomplete="current-password" dir="ltr" class="inp"></label>
+    <label class="field"><span class="label">{{ t('sf_pw_new') }}</span><input name="password" type="password" required minlength="6" autocomplete="new-password" dir="ltr" class="inp"></label>
+    <label class="field"><span class="label">{{ t('sf_pw_again') }}</span><input name="confirm" type="password" required minlength="6" autocomplete="new-password" dir="ltr" class="inp"></label>
+    {% if pw_error %}<div class="text-bad text-sm font-semibold" role="alert">{{ pw_error }}</div>{% endif %}
+    {% if pw_saved %}<div class="text-ok text-sm font-semibold" role="status">{{ t('sf_pw_changed') }}</div>{% endif %}
+    <button class="btn btn-ink">{{ t('sf_change_pw') }}</button>
+  </div></form>
 </div>
 {% endblock %}

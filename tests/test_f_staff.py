@@ -260,4 +260,98 @@ def gate_wolfie():
     return "GATE_WOLFIE_OK"
 
 
-main({"wolfie": gate_wolfie, "matrix": gate_matrix, "money": gate_money_and_academy, "trials": gate_trials, "accounts": gate_accounts})
+def gate_links():
+    _seed()
+    admin, anon = login("amman"), appmod.app.test_client()
+
+    def row(user):
+        with db.use_academy("amman"):
+            con = db.get_db()
+            try:
+                return dict(con.execute("SELECT * FROM staff WHERE username=?", (user,)).fetchone())
+            finally:
+                con.close()
+
+    def sql(q, *a):
+        with db.use_academy("amman"):
+            con = db.get_db()
+            con.execute(q, a)
+            con.commit()
+            con.close()
+
+    def token(resp):
+        m = re.search(r"/staff/setup#([A-Za-z0-9_-]{20,})", resp.get_data(as_text=True))
+        check(resp.status_code == 200 and m, f"a link is shown ({resp.status_code})")
+        check("no-store" in resp.headers.get("Cache-Control", ""), "link page is not cached")
+        return m.group(1) if m else ""
+
+    def use(tok, pw="Fresh-pass-1", again=None):
+        sql("DELETE FROM login_attempts")
+        return post(anon, "/staff/setup", {"token": tok, "password": pw, "confirm": pw if again is None else again})
+
+    base = {"username": "rana", "name": "Rana", "kind": "players", "academy": "amman"}
+    tok = token(post(admin, "/staff/save", base))
+    check(row("rana")["pass_hash"] == "" and tok not in str(row("rana")), "no password, only a hash of the link")
+    for pw in ("", "x", "nope-nope"):
+        sql("DELETE FROM login_attempts")
+        check(post(anon, "/staff/login", {"username": "rana", "password": pw}).status_code == 200, f"no login with {pw!r}")
+    check(get(anon, "/staff/setup").status_code == 200, "setup page opens without signing in")
+    check(use(tok, "abc").status_code == 400, "short password")
+    check(use(tok, again="Other-pass-1").status_code == 400, "passwords must match")
+    r = use(tok)
+    check(r.status_code == 200 and "rana" in r.get_data(as_text=True), "password set, username shown")
+    check(use(tok, "Second-pass-1").status_code == 400, "single use")
+    _signin("rana", "Fresh-pass-1")
+
+    old = token(post(admin, "/staff/link", {**base, "id": row("rana")["id"], "active": "1"}))
+    new = token(post(admin, "/staff/link", {**base, "id": row("rana")["id"], "active": "1"}))
+    check(use(old).status_code == 400, "a new link cancels the old one")
+    sql("UPDATE staff SET setup_expires='2020-01-01T00:00:00' WHERE username='rana'")
+    check(use(new).status_code == 400, "expired link")
+    new = token(post(admin, "/staff/link", {**base, "id": row("rana")["id"], "active": "1"}))
+    post(admin, "/staff/save", {**base, "id": row("rana")["id"]})               # switched off
+    check(use(new).status_code == 400, "no link for a switched-off account")
+    post(admin, "/staff/save", {**base, "id": row("rana")["id"], "active": "1"})
+    new = token(post(admin, "/staff/link", {**base, "id": row("rana")["id"], "active": "1"}))
+    post(admin, "/staff/save", {**base, "id": row("rana")["id"], "kind": "finance", "active": "1"})
+    check(use(new).status_code == 400, "changing the role cancels the pending link")
+
+    with db.use_academy("wolves"):
+        wpin = db.get_settings()["admin_pin"]
+    boss = {"username": "boss", "name": "Boss", "kind": "owner", "academy": "amman"}
+    check(post(admin, "/staff/save", boss).status_code == 400, "owner needs the other PIN")
+    btok = token(post(admin, "/staff/save", {**boss, "other_pin": wpin}))
+    check(post(admin, "/staff/link", {**boss, "id": row("boss")["id"], "active": "1"}).status_code == 400,
+          "owner link needs the other PIN")
+    post(admin, "/staff/link", {"id": row("boss")["id"], "name": "Boss", "kind": "players", "academy": "amman",
+                                "active": "1"})
+    check(row("boss")["kind"] == "owner", "the link button never edits the account")
+    check(use(btok).status_code == 200, "a refused request leaves the link alone")
+    staffer = _signin("rana", "Fresh-pass-1")
+    check(post(staffer, "/staff/link", {"id": row("boss")["id"]}).status_code != 200, "staff cannot make links")
+
+    a, b = _signin("rana", "Fresh-pass-1"), _signin("rana", "Fresh-pass-1")
+
+    def change(cur, pw, again=None):
+        sql("DELETE FROM login_attempts")
+        return post(a, "/staff/password", {"current": cur, "password": pw, "confirm": pw if again is None else again})
+
+    check(change("wrong-one", "Changed-pass-1").status_code == 400, "current password required")
+    check(change("Fresh-pass-1", "abc").status_code == 400, "six characters")
+    check(change("Fresh-pass-1", "Changed-pass-1", "Changed-pass-2").status_code == 400, "confirm")
+    check(change("Fresh-pass-1", "Changed-pass-1").status_code == 200, "changed")
+    check(get(a, "/staff/me").status_code == 200, "stays signed in here")
+    check(get(b, "/staff/me").status_code == 302, "signed out everywhere else")
+    _signin("rana", "Changed-pass-1")
+    codes = [post(a, "/staff/password", {"current": "no-no-no", "password": "Zzzzzz1", "confirm": "Zzzzzz1"}).status_code
+             for _ in range(25)]
+    check(429 in codes, "current password guessing is throttled")
+    with db.use_academy("amman"):
+        con = db.get_db()
+        log = " ".join(str(dict(r)) for r in con.execute("SELECT * FROM staff_log").fetchall())
+        con.close()
+    check(not any(t in log for t in (tok, new, btok)) and "Changed-pass-1" not in log, "no secrets in the log")
+    return "GATE_LINKS_OK"
+
+
+main({"links": gate_links, "wolfie": gate_wolfie, "matrix": gate_matrix, "money": gate_money_and_academy, "trials": gate_trials, "accounts": gate_accounts})

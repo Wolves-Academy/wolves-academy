@@ -5,12 +5,14 @@ Deny by default: a staff session reaches the endpoints listed for its role and n
 (security._guard calls gate() on every request). Owners act as admin in both academies.
 The two tables live in the Amman (public) schema only; every query goes through _db()."""
 import contextlib
+import hashlib
 import logging
 import re
+import secrets
 import sys
 from datetime import date, datetime, timedelta, timezone
 
-from flask import abort, g, redirect, render_template, request, session, url_for
+from flask import abort, g, make_response, redirect, render_template, request, session, url_for
 from werkzeug.security import check_password_hash, generate_password_hash
 
 import database as db
@@ -33,9 +35,10 @@ CREATE TABLE IF NOT EXISTS staff_log (
 KINDS = ("finance", "players", "trials", "owner")
 CROSS = ("owner", "trials")          # these two reach both academies
 MIN_PASSWORD = 6
+LINK_HOURS = 72
 
 COMMON = {"static", "service_worker", "manifest", "set_lang", "healthz", "login", "logout", "home",
-          "staff_login", "staff_me", "api_assistant", "api_assistant_suggestions", "api_assistant_act"}
+          "staff_login", "staff_me", "staff_password", "staff_setup", "api_assistant", "api_assistant_suggestions", "api_assistant_act"}
 ATTENDANCE = {"attendance_page", "api_attendance_list", "api_players_brief", "api_attendance_add_existing",
               "api_attendance_add_player", "api_attendance_mark", "api_attendance_mark_all",
               "api_attendance_summary"}
@@ -52,6 +55,23 @@ ALLOW = {
     "trials": ATTENDANCE | {"staff_trials", "staff_trial_decline", "intake_page", "intake_groups", "intake_add"},
 }
 LANDING = {"finance": "finance_page", "players": "players_page", "trials": "staff_trials", "owner": "dashboard"}
+
+
+def _migrate(con):
+    cols = db._columns(con, "staff")
+    for col in ("setup_hash", "setup_expires"):        # one-time setup link: only its hash is kept
+        if col not in cols:
+            con.execute(f"ALTER TABLE staff ADD COLUMN {col} TEXT")
+
+
+def _digest(token):
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def _bad_password(pw, confirm):
+    if not MIN_PASSWORD <= len(pw) <= 200:
+        return "sf_err_pass"
+    return "sf_err_match" if pw != confirm else None
 
 
 @contextlib.contextmanager
@@ -190,7 +210,7 @@ def _start_session(row):
 
 def register(app):
     host = sys.modules[app.import_name]
-    db.register_feature(SCHEMA)
+    db.register_feature(SCHEMA, _migrate)
     app.after_request(_log)
     app.add_template_global(can, "can")
     app.add_template_global(sees_money, "sees_money")
@@ -212,7 +232,7 @@ def register(app):
                 return render_template("staff_login.html", error=error), 429
             with _db() as con:
                 row = con.execute("SELECT * FROM staff WHERE username=? AND active=1", (user,)).fetchone()
-                ok = check_password_hash(row["pass_hash"] if row else dummy, pw) and row is not None
+                ok = check_password_hash((row and row["pass_hash"]) or dummy, pw) and row is not None and bool(row["pass_hash"])
                 if ok:
                     now = _now()
                     con.execute("UPDATE staff SET last_login=?, last_seen=? WHERE id=?", (now, now, row["id"]))
@@ -244,6 +264,72 @@ def register(app):
                 note(f"name: {row['name']} -> {name}")
                 row["name"], saved = name, True
         return render_template("staff_me.html", row=row, saved=saved, error=error), 400 if error else 200
+
+    @app.route("/staff/password", methods=["POST"])
+    def staff_password():
+        row = me()
+        if not row:
+            return redirect(url_for("staff_login"))
+        f = request.form
+        pw, key = f.get("password") or "", "staffu:" + row["username"]
+
+        def page(error=None, code=200):
+            return render_template("staff_me.html", row=row, saved=False, error=None, pw_error=error,
+                                   pw_saved=not error), code
+
+        lang = host.current_lang()
+        if not security.attempt("amman", key):
+            return page(host.translate(lang, "too_many_tries"), 429)
+        if not check_password_hash(row["pass_hash"], f.get("current") or ""):
+            return page(host.translate(lang, "sf_err_current"), 400)
+        security.clear("amman", key)
+        err = _bad_password(pw, f.get("confirm"))
+        if err:
+            return page(host.translate(lang, err), 400)
+        with _db() as con:
+            con.execute("UPDATE staff SET pass_hash=?, setup_hash=NULL, setup_expires=NULL, ver=ver+1 WHERE id=?",
+                        (generate_password_hash(pw), row["id"]))
+            con.commit()
+        session["staff_ver"] = row["ver"] + 1             # this device stays signed in, every other one is out
+        g.pop("staff_row", None)
+        note("changed own password")
+        return page()
+
+    @app.route("/staff/setup", methods=["GET", "POST"])
+    def staff_setup():
+        """Opened from a one-time link. The token is in the #fragment, so it never reaches a server log."""
+        if request.method == "GET":
+            return render_template("staff_setup.html", error=None, done=None, token="")
+        f = request.form
+        token, pw = (f.get("token") or "")[:100], f.get("password") or ""
+        lang, key = host.current_lang(), "staff:" + security.client_ip()
+
+        def fail(err, code=400):
+            return render_template("staff_setup.html", error=host.translate(lang, err), done=None, token=token), code
+
+        if not security.attempt("amman", key):
+            return fail("too_many_tries", 429)
+        err = _bad_password(pw, f.get("confirm"))
+        if err:
+            return fail(err)
+        with _db() as con:
+            row = con.execute("SELECT id, username FROM staff WHERE setup_hash=? AND setup_expires>? AND active=1",
+                              (_digest(token), _now())).fetchone() if token else None
+            if row:
+                cur = con.execute("UPDATE staff SET pass_hash=?, setup_hash=NULL, setup_expires=NULL, ver=ver+1 "
+                                  "WHERE id=? AND setup_hash=?",
+                                  (generate_password_hash(pw), row["id"], _digest(token)))
+                if cur.rowcount != 1:                       # someone else used it a moment earlier
+                    row = None
+                else:
+                    con.execute("INSERT INTO staff_log (staff_id,at,academy,method,endpoint,path,status,detail) "
+                                "VALUES (?,?,?,?,?,?,?,?)", (row["id"], _now(), db_academy(), "POST", "staff_setup",
+                                                             "/staff/setup", 200, "set password from setup link"))
+                con.commit()
+        if not row:
+            return fail("sf_err_link")
+        security.clear("amman", key)
+        return render_template("staff_setup.html", error=None, done=row["username"], token="")
 
     @app.route("/staff/switch/<academy>", methods=["POST"])
     def staff_switch(academy):
@@ -280,19 +366,47 @@ def register(app):
             security.clear(other)
         return ok
 
-    def _page(error=None, code=200):
+    def _page(error=None, code=200, link=None):
         who, acad = _manager()
         with _db() as con:
             rows = [dict(r) for r in con.execute("SELECT * FROM staff ORDER BY active DESC, kind, name").fetchall()]
         if who == "pin":
             rows = [r for r in rows if r["academy"] == acad or r["kind"] in CROSS]
         return render_template("staff_admin.html", rows=rows, kinds=KINDS, academies=db.ACADEMIES, who=who,
-                               acad=acad, cross=CROSS, error=error, saved=request.args.get("saved")), code
+                               acad=acad, cross=CROSS, error=error, link=link, hours=LINK_HOURS,
+                               saved=request.args.get("saved")), code
 
     @app.route("/staff")
     def staff_admin():
         _manager()
         return _page()
+
+    def _new_link(sid, user, name):
+        """Replace any earlier link and show the new one once; it cannot be read back later."""
+        token = secrets.token_urlsafe(32)
+        expires = (datetime.now(timezone.utc) + timedelta(hours=LINK_HOURS)).strftime("%Y-%m-%dT%H:%M:%S")
+        with _db() as con:
+            con.execute("UPDATE staff SET setup_hash=?, setup_expires=? WHERE id=?", (_digest(token), expires, sid))
+            con.commit()
+        note(f"setup link for {user}")
+        body, code = _page(link={"url": url_for("staff_setup") + "#" + token, "user": user, "name": name})
+        resp = make_response(body, code)
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+
+    @app.route("/staff/link", methods=["POST"])
+    def staff_link():
+        who, acad = _manager()
+        with _db() as con:
+            row = con.execute("SELECT * FROM staff WHERE id=?", (request.form.get("id", type=int),)).fetchone()
+        if not row:
+            abort(404)
+        lang = host.current_lang()
+        if not _mine(who, acad, row["kind"], row["academy"]) and not _other_pin_ok(acad):
+            return _page(host.translate(lang, "sf_err_pin"), 400)
+        if not row["active"]:
+            return _page(host.translate(lang, "sf_err_off"), 400)
+        return _new_link(row["id"], row["username"], row["name"])
 
     @app.route("/staff/save", methods=["POST"])
     def staff_save():
@@ -315,7 +429,7 @@ def register(app):
             err = "sf_err_name"
         elif not old and not re.fullmatch(r"[a-z0-9._-]{3,30}", user):
             err = "sf_err_user"
-        elif (not old or pw) and len(pw) < MIN_PASSWORD:
+        elif pw and not MIN_PASSWORD <= len(pw) <= 200:
             err = "sf_err_pass"
         elif not (_mine(who, acad, kind, academy) and (not old or _mine(who, acad, old["kind"], old["academy"]))) \
                 and not _other_pin_ok(acad):
@@ -331,6 +445,8 @@ def register(app):
                 con.execute("UPDATE staff SET name=?, kind=?, academy=?, active=?, ver=?, pass_hash=? WHERE id=?",
                             (name, kind, academy, active, old["ver"] + (1 if changed else 0),
                              generate_password_hash(pw) if pw else old["pass_hash"], sid))
+                if changed:          # a link made for the old role or password must not outlive the change
+                    con.execute("UPDATE staff SET setup_hash=NULL, setup_expires=NULL WHERE id=?", (sid,))
                 if me() and old["id"] == me()["id"] and changed:
                     session["staff_ver"] = old["ver"] + 1
                     g.pop("staff_row", None)
@@ -338,10 +454,14 @@ def register(app):
                 if con.execute("SELECT 1 FROM staff WHERE username=?", (user,)).fetchone():
                     return _page(host.translate(lang, "sf_err_taken"), 400)
                 con.execute("INSERT INTO staff (username,name,kind,academy,pass_hash,created_at) VALUES (?,?,?,?,?,?)",
-                            (user, name, kind, academy, generate_password_hash(pw), _now()))
+                            (user, name, kind, academy, generate_password_hash(pw) if pw else "", _now()))
             con.commit()
         note(f"account {old['username'] if old else user}: {kind}/{academy} active={active}"
              + (" password set" if pw else ""))
+        if not old and not pw:
+            with _db() as con:
+                new_id = con.execute("SELECT id FROM staff WHERE username=?", (user,)).fetchone()["id"]
+            return _new_link(new_id, user, name)
         return redirect(url_for("staff_admin", saved=1))
 
     @app.route("/staff/log")

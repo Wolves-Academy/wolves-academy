@@ -7,7 +7,7 @@
   <label class="field"><span class="label">{{ t('sf_academy') }}</span><select name="academy" class="inp inp-sm">
     {% for slug, a in academies.items() %}<option value="{{ slug }}" {% if (r and r.academy == slug) or (not r and acad == slug) %}selected{% endif %}>{{ a.name_ar if lang == 'ar' else a.name_en }}</option>{% endfor %}</select></label>
   <label class="field"><span class="label">{{ t('sf_new_password') if r else t('sf_password') }}</span>
-    <input name="password" type="password" minlength="6" autocomplete="new-password" dir="ltr" class="inp inp-sm" {% if not r %}required{% endif %}></label>
+    <input name="password" type="password" minlength="6" autocomplete="new-password" dir="ltr" class="inp inp-sm" placeholder="{{ '' if r else t('sf_pw_optional') }}"></label>
   {% if who == 'pin' %}<label class="field col-span-2"><span class="label">{{ t('sf_other_pin') }}</span>
     <input name="other_pin" type="password" autocomplete="off" dir="ltr" class="inp inp-sm"></label>{% endif %}
 {% endmacro %}
@@ -18,6 +18,12 @@
   <div class="sub">{{ t('sf_admin_hint') }} <span dir="ltr">/staff/login</span></div>
   {% if error %}<div class="sheet px-4 py-3 text-bad font-semibold" role="alert">{{ error }}</div>{% endif %}
   {% if saved %}<div class="sheet px-4 py-3 text-ok font-semibold" role="status">{{ t('sf_saved') }}</div>{% endif %}
+  {% if link %}<section class="sheet" role="status"><div class="sheet-bd grid gap-2">
+    <b>{{ t('sf_link_for') }} {{ link.name }} (<span dir="ltr">{{ link.user }}</span>)</b>
+    <input id="setupLink" class="inp inp-sm" dir="ltr" readonly value="{{ link.url }}">
+    <button type="button" id="copyLink" class="btn btn-ink btn-sm">{{ t('sf_copy') }}</button>
+    <div class="sub">{{ t('sf_link_hint', hours=hours) }}</div>
+  </div></section>{% endif %}
   <section class="sheet"><div class="rows">
     {% for r in rows %}
     <details>
@@ -28,6 +34,7 @@
         {{ account_fields(r) }}
         <label class="check col-span-2"><input type="checkbox" name="active" value="1" {% if r.active %}checked{% endif %}> {{ t('sf_active') }}</label>
         <button class="btn btn-ink btn-sm col-span-2">{{ t('save') }}</button>
+        {% if r.active %}<button class="btn btn-line btn-sm col-span-2" formaction="/staff/link">{{ t('sf_new_link') }}</button>{% endif %}
       </form>
     </details>
     {% else %}<div class="empty">{{ t('sf_none') }}</div>{% endfor %}
@@ -41,3 +48,7 @@
     </form></section>
 </div>
 {% endblock %}
+{% block scripts %}{% if link %}<script>
+const box=document.getElementById('setupLink'); box.value=location.origin+box.value;
+document.getElementById('copyLink').onclick=async()=>{ box.select(); try{ await navigator.clipboard.writeText(box.value); toast({{ t('sf_copied')|tojson }}); }catch(e){ document.execCommand('copy'); } };
+</script>{% endif %}{% endblock %}

@@ -115,11 +115,12 @@ HOWTO = [
      "Finance shows income, costs and the CliQ bank fee. Payments shows what each transfer delivered to the bank.",
      "المالية فيها الدخل والمصاريف وعمولة كليك. الدفعات بتبين قديش وصل البنك من كل تحويل.",
      "/finance", "Finance", "المالية"),
-    (("name", "اسمي", "الاسم"), (), "staff_me",
-     "Open My account and change your display name.", "افتح حسابي وغيّر الاسم الظاهر.", "/staff/me", "My account", "حسابي"),
-    (("staff", "account", "password", "موظف", "حساب", "كلمه السر"), (), "staff_admin",
-     "Open Staff to add accounts and set passwords.", "افتح الموظفين لإضافة حسابات وتعيين كلمات السر.",
+    (("staff", "موظف"), (), "staff_admin",
+     "Open Staff to add accounts and make setup links.", "افتح الموظفين لإضافة حسابات وعمل روابط الإعداد.",
      "/staff", "Staff", "الموظفين"),
+    (("name", "password", "account", "اسمي", "الاسم", "كلمه السر", "حساب"), (), "staff_me",
+     "Open Name and password to change either one.", "افتح الاسم وكلمة السر لتغيّرهم.",
+     "/staff/me", "Name and password", "الاسم وكلمة السر"),
 ]
 
 _CREATE_GROUP = re.compile(

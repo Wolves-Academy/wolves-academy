@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% from "_logo.html" import logo %}
+{% block title %}{{ t('sf_setup') }}{% endblock %}
+{% block content %}
+<div class="min-h-[78vh] flex flex-col items-center justify-center fade-in">
+  <div class="w-full max-w-[380px]">
+    <div class="flex flex-col items-center text-center mb-8">{{ logo('w-[120px]') }}<span class="sub mt-3">{{ t('sf_setup') }}</span></div>
+    {% if done %}<div class="sheet"><div class="sheet-bd !p-5 grid gap-3" role="status">
+      <b class="text-ok">{{ t('sf_setup_done') }}</b>
+      <div>{{ t('sf_username') }}: <b dir="ltr">{{ done }}</b></div>
+      <a class="btn btn-ink btn-block !h-12" href="/staff/login">{{ t('login_btn') }}</a>
+    </div></div>
+    {% else %}<form method="post" action="/staff/setup" class="sheet" id="setupForm">
+      <div class="sheet-bd !p-5 grid gap-3">
+        <input type="hidden" name="token" id="token" value="{{ token }}">
+        <label class="field"><span class="label">{{ t('sf_pw_new') }}</span><input name="password" type="password" required minlength="6" autocomplete="new-password" class="inp" dir="ltr"></label>
+        <label class="field"><span class="label">{{ t('sf_pw_again') }}</span><input name="confirm" type="password" required minlength="6" autocomplete="new-password" class="inp" dir="ltr"></label>
+        {% if error %}<div class="text-bad text-sm font-semibold" role="alert">{{ error }}</div>{% endif %}
+        <button class="btn btn-ink btn-block !h-12">{{ t('save') }}</button>
+      </div>
+    </form>{% endif %}
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}<script>
+(function(){ const box=document.getElementById('token'); if(!box) return;
+  if(location.hash.length>1){ box.value=location.hash.slice(1); history.replaceState(null,'',location.pathname); } })();
+</script>{% endblock %}
