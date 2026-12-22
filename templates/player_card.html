@@ -23,7 +23,7 @@
       </div>
       {% if p.notes %}<div class="text-[13.5px] text-warn mt-1">{{ p.notes }}</div>{% endif %}
     </div>
-    <a href="/players/{{ p.id }}/edit" class="btn btn-line btn-sm">{{ icon('edit','w-3.5 h-3.5') }}{{ t('edit') }}</a>
+    {% if can('player_form') %}<a href="/players/{{ p.id }}/edit" class="btn btn-line btn-sm">{{ icon('edit','w-3.5 h-3.5') }}{{ t('edit') }}</a>{% endif %}
   </div>
 
   <div class="grid gap-4 lg:gap-5 lg:grid-cols-[minmax(0,420px)_minmax(0,1fr)] items-start">
@@ -50,7 +50,7 @@
         <div class="mt-3 grid grid-cols-3 gap-2 label !text-[10px]">
           <div>{{ t('p_member_since') }}<div class="text-[13px] font-bold text-[#ECEEF2] normal-case tracking-normal mt-0.5">{{ mony(p.join_date, lang) }}</div></div>
           <div>{{ t('p_next') }}<div class="text-[13px] font-bold text-[#ECEEF2] normal-case tracking-normal mt-0.5">{{ dmon(info.next_session, lang) }}</div></div>
-          <div class="text-end">{{ t('p_package') }}<div class="text-[13px] font-bold text-[#ECEEF2] normal-case tracking-normal mt-0.5">{{ money(info.sub.price) if info.sub else '-' }} JD</div></div>
+          {% if sees_money() %}<div class="text-end">{{ t('p_package') }}<div class="text-[13px] font-bold text-[#ECEEF2] normal-case tracking-normal mt-0.5">{{ money(info.sub.price) if info.sub else '-' }} JD</div></div>{% endif %}
         </div>
       </div>
     </div>
@@ -58,12 +58,12 @@
     <div class="stack !mt-0">
       <!-- ledger -->
       <section class="sheet">
-        <div class="ledger" style="--cols:3">
-          <div>
+        <div class="ledger" style="--cols:{{ 3 if sees_money() else 2 }}">
+          {% if sees_money() %}<div>
             <div class="k">{{ t('p_balance') }}</div>
             <div class="v mid num {{ 'text-warn' if balance > 0 else ('text-ok' if balance < 0 else '') }}">{{ money(balance if balance > 0 else -balance) }}<span class="u">JD</span></div>
             <div class="s">{% if balance > 0 %}{{ t('p_owes') }}{% elif balance < 0 %}{{ t('p_credit') }}{% else %}{{ t('p_settled') }}{% endif %}</div>
-          </div>
+          </div>{% endif %}
           <div>
             <div class="k">{{ t('p_sessions_left') }}</div>
             <div class="v mid num">{{ info.left if info.active else 0 }}</div>
@@ -85,9 +85,9 @@
 
       <!-- actions -->
       <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
-        <button onclick="openSheet('renewSheet')" class="btn btn-ink">{{ icon('renew','w-4 h-4') }}{{ t('renew') }}</button>
-        <button onclick="openSheet('paySheet')" class="btn btn-line">{{ icon('wallet','w-4 h-4') }}{{ t('p_record_payment') }}</button>
-        {% if p.status == 'frozen' %}
+        {% if sees_money() %}<button onclick="openSheet('renewSheet')" class="btn btn-ink">{{ icon('renew','w-4 h-4') }}{{ t('renew') }}</button>
+        <button onclick="openSheet('paySheet')" class="btn btn-line">{{ icon('wallet','w-4 h-4') }}{{ t('p_record_payment') }}</button>{% endif %}
+        {% if not can('api_freeze') %}{% elif p.status == 'frozen' %}
         <button onclick="openSheet('unfreezeSheet')" class="btn btn-line">{{ icon('play','w-4 h-4') }}{{ t('unfreeze') }}</button>
         {% else %}
         <button onclick="openSheet('freezeSheet')" class="btn btn-line">{{ icon('pause','w-4 h-4') }}{{ t('freeze') }}</button>
@@ -123,7 +123,7 @@
     </div>
   </div>
 
-  <div class="grid gap-4 lg:gap-5 lg:grid-cols-2 items-start">
+  {% if sees_money() %}<div class="grid gap-4 lg:gap-5 lg:grid-cols-2 items-start">
     <!-- payments -->
     <section class="sheet">
       <div class="sheet-hd"><h2 class="h-sec">{{ t('payments') }}</h2><span class="meta num">{{ money(pays|sum(attribute='amount')) }} JD</span></div>
@@ -195,7 +195,7 @@
         {% else %}<div class="empty">{{ t('no_subs') }}</div>{% endfor %}
       </div>
     </section>
-  </div>
+  </div>{% endif %}
 
   <div class="grid gap-4 lg:gap-5 lg:grid-cols-2 items-start">
     <!-- attendance log -->
@@ -208,7 +208,7 @@
           <span class="text-[13.5px]">{{ dm(a.session_date) }} <span class="sub num">{{ a.session_date[:4] }}</span></span>
           <span class="end">
             {% if 'trial' in a.keys() and a.trial %}<span class="tag tag-acc">{{ t('trial_tag') }}</span>{% endif %}
-            {% if a.unpaid %}<span class="tag tag-bad">{{ t('unpaid_tag') }}</span>{% endif %}
+            {% if a.unpaid and sees_money() %}<span class="tag tag-bad">{{ t('unpaid_tag') }}</span>{% endif %}
             <span class="flex items-center gap-1.5 font-semibold text-[13.5px] {{ 'text-ok' if a.status=='present' else ('text-warn' if a.status=='excused' else 'text-dim') }}">
               {{ icon('check','w-3.5 h-3.5') if a.status=='present' else (icon('minus','w-3.5 h-3.5') if a.status=='excused' else icon('x','w-3.5 h-3.5')) }}{{ t('att_' ~ a.status) }}</span>
           </span>
@@ -240,6 +240,7 @@
     </section>
 
     <!-- added by mistake: delete the player and everything linked to them -->
+    {% if can('player_delete') %}
     <section class="sheet" style="border-color:rgb(var(--bad) / .45)">
       <div class="px-4 py-3.5 flex items-center gap-3 flex-wrap">
         <div class="flex-1 min-w-0">
@@ -251,10 +252,11 @@
           <button class="btn btn-danger btn-sm">{{ icon('x','w-4 h-4') }}{{ t('delete_player') }}</button>
         </form>
       </div>
-    </section>
+    </section>{% endif %}
   </div>
 </div>
 
+{% if sees_money() %}
 <!-- renew sheet -->
 <div id="renewSheet" class="ovl" role="dialog" aria-modal="true" aria-labelledby="renewTitle">
   <div class="panel">
@@ -359,6 +361,7 @@
   </div>
 </div>
 {% endfor %}
+{% endif %}
 {% endblock %}
 
 {% block scripts %}
@@ -407,10 +410,9 @@ document.querySelectorAll('#renewSheet .bundle-opt').forEach(b => b.addEventList
   $('rPrice').value = b.dataset.price; $('rPaid').value = b.dataset.price; $('rSessions').value = b.dataset.sessions;
   paidTouched = false; preview(); owe();
 }));
-$('rPaid').addEventListener('input', () => { paidTouched = true; owe(); });
-$('rPrice').addEventListener('input', () => { if (!paidTouched) $('rPaid').value = $('rPrice').value; owe(); });
-['rSessions', 'rStart'].forEach(id => $(id).addEventListener('input', preview));
-preview(); owe();
+if ($('rPaid')) $('rPaid').addEventListener('input', () => { paidTouched = true; owe(); });
+if ($('rPrice')) $('rPrice').addEventListener('input', () => { if (!paidTouched) $('rPaid').value = $('rPrice').value; owe(); });
+if ($('rPrice')) { ['rSessions', 'rStart'].forEach(id => $(id).addEventListener('input', preview)); preview(); owe(); }
 async function renew() {
   const price = parseFloat($('rPrice').value), paid = parseFloat($('rPaid').value);
   $('rGo').disabled = true;

@@ -1,0 +1,393 @@
+# -*- coding: utf-8 -*-
+"""Staff accounts: each person has their own login, a role, and an activity log.
+
+Deny by default: a staff session reaches the endpoints listed for its role and nothing else
+(security._guard calls gate() on every request). Owners act as admin in both academies.
+The two tables live in the Amman (public) schema only; every query goes through _db()."""
+import contextlib
+import logging
+import re
+import sys
+from datetime import date, datetime, timedelta, timezone
+
+from flask import abort, g, redirect, render_template, request, session, url_for
+from werkzeug.security import check_password_hash, generate_password_hash
+
+import database as db
+import security
+
+SCHEMA = """-- rev 1
+CREATE TABLE IF NOT EXISTS staff (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    username TEXT UNIQUE NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL, academy TEXT NOT NULL,
+    pass_hash TEXT NOT NULL, active INTEGER DEFAULT 1, ver INTEGER DEFAULT 1,
+    created_at TEXT, last_login TEXT, last_seen TEXT
+);
+CREATE TABLE IF NOT EXISTS staff_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    staff_id INTEGER NOT NULL, at TEXT NOT NULL, academy TEXT DEFAULT '', method TEXT DEFAULT '',
+    endpoint TEXT DEFAULT '', path TEXT DEFAULT '', status INTEGER DEFAULT 200, detail TEXT DEFAULT ''
+);
+"""
+
+KINDS = ("finance", "players", "trials", "owner")
+CROSS = ("owner", "trials")          # these two reach both academies
+MIN_PASSWORD = 6
+
+COMMON = {"static", "service_worker", "manifest", "set_lang", "healthz", "login", "logout", "home",
+          "staff_login", "staff_me", "api_assistant", "api_assistant_suggestions", "api_assistant_act"}
+ATTENDANCE = {"attendance_page", "api_attendance_list", "api_players_brief", "api_attendance_add_existing",
+              "api_attendance_add_player", "api_attendance_mark", "api_attendance_mark_all",
+              "api_attendance_summary"}
+ALLOW = {
+    # money in and out; reads players, never edits or deletes them
+    "finance": {"finance_page", "payments_page", "payments_export", "receipt", "analytics_page", "reports_page",
+                "reports_export", "renewals_page", "players_page", "player_card", "api_renew", "api_renew_info",
+                "api_pay", "api_sub_preview", "payment_edit", "subscription_edit"},
+    # players and groups; no money
+    "players": ATTENDANCE | {"players_page", "player_card", "player_form", "api_suggest_group", "api_approve",
+                             "api_freeze", "api_unfreeze", "groups_page", "groups_save", "api_group_members",
+                             "api_group_remove", "makeup_book", "makeup_cancel", "makeup_keep"},
+    # trials in both academies, plus attendance in their own
+    "trials": ATTENDANCE | {"staff_trials", "staff_trial_decline", "intake_page", "intake_groups", "intake_add"},
+}
+LANDING = {"finance": "finance_page", "players": "players_page", "trials": "staff_trials", "owner": "dashboard"}
+
+
+@contextlib.contextmanager
+def _db():
+    with db.use_academy("amman"):
+        con = db.get_db()
+        try:
+            yield con
+        finally:
+            con.close()
+
+
+def _now():
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+
+
+def me():
+    """The signed-in staff row, or None. Read from the database once per request, so switching
+    someone off or changing their role takes effect on their very next click."""
+    if not session.get("staff_id"):
+        return None
+    if "staff_row" not in g:
+        with _db() as con:
+            row = con.execute("SELECT * FROM staff WHERE id=? AND active=1 AND ver=?",
+                              (session.get("staff_id"), session.get("staff_ver"))).fetchone()
+        g.staff_row = dict(row) if row else None
+    return g.staff_row
+
+
+def allowed(endpoint, row=None):
+    row = row or me()
+    if not row:
+        return False
+    return row["kind"] == "owner" or endpoint in COMMON or endpoint in ALLOW.get(row["kind"], ())
+
+
+def can(endpoint):
+    """For templates: may the person looking at this page use that endpoint?"""
+    if session.get("staff_id"):
+        return allowed(endpoint)
+    return True          # PIN admin and coach pages already decide by role
+
+
+def sees_money():
+    return can("api_pay")
+
+
+def landing():
+    row = me()
+    return url_for(LANDING[row["kind"]] if row else "login")
+
+
+def note(text):
+    """Extra line for the activity log (what changed)."""
+    if session.get("staff_id"):
+        g.staff_note = (g.get("staff_note", "") + " " + text).strip()[:300]
+
+
+def gate():
+    """First thing on every request for a staff session: academy, then permission."""
+    if not session.get("staff_id"):
+        return None
+    row = me()
+    if not row:
+        session.clear()
+        db.set_academy("amman")
+        return None                      # signed out: the page's own guard sends them to the login
+    g.staff_log_id = row["id"]
+    if row["kind"] != "owner":
+        session["academy"] = row["academy"]       # only owners may look at the other academy
+    db.set_academy(session.get("academy") if session.get("academy") in db.ACADEMIES else row["academy"])
+    if request.endpoint and not allowed(request.endpoint, row):
+        if request.path.startswith("/api/") or request.method != "GET":
+            return {"error": "forbidden"}, 403
+        g.staff_denied = True
+        return redirect(landing())
+    return None
+
+
+def _log(resp):
+    sid = g.get("staff_log_id")
+    ep = request.endpoint
+    if not sid or ep in (None, "static", "service_worker", "manifest", "healthz", "set_lang"):
+        return resp
+    writes = request.method not in ("GET", "HEAD", "OPTIONS")
+    page = request.method == "GET" and not request.path.startswith(("/api/", "/intake/groups"))
+    if not (writes or page or resp.status_code in (401, 403)) or ep == "api_assistant":
+        return resp
+    try:
+        now = _now()
+        with _db() as con:
+            con.execute("INSERT INTO staff_log (staff_id,at,academy,method,endpoint,path,status,detail) "
+                        "VALUES (?,?,?,?,?,?,?,?)",
+                        (sid, now, db_academy(), request.method, ep, request.path[:200],
+                         403 if g.get("staff_denied") else resp.status_code, g.get("staff_note", "")))
+            con.execute("UPDATE staff SET last_seen=? WHERE id=?", (now, sid))
+            con.commit()
+    except Exception:          # the action already happened: a logging failure must never turn it into an error
+        logging.getLogger("staff").exception("activity log failed")
+    return resp
+
+
+def db_academy():
+    return session.get("academy") if session.get("academy") in db.ACADEMIES else "amman"
+
+
+def _clean_name(v):
+    return " ".join(re.sub(r"[\x00-\x1f<>]", " ", v or "").split())[:40]
+
+
+def _start_session(row):
+    session.clear()
+    session.update(role="staff", staff_id=row["id"], staff_ver=row["ver"], academy=row["academy"])
+    session.permanent = True
+
+
+def register(app):
+    host = sys.modules[app.import_name]
+    db.register_feature(SCHEMA)
+    app.after_request(_log)
+    app.add_template_global(can, "can")
+    app.add_template_global(sees_money, "sees_money")
+    dummy = generate_password_hash("no-such-user")
+
+    @app.context_processor
+    def _ctx():
+        return {"staff": me()}
+
+    @app.route("/staff/login", methods=["GET", "POST"])
+    def staff_login():
+        error = None
+        if request.method == "POST":
+            user = (request.form.get("username") or "").strip().lower()[:30]
+            pw = request.form.get("password") or ""
+            ip_key, user_key = "staff:" + security.client_ip(), "staffu:" + user
+            if not (security.attempt("amman", ip_key) and security.attempt("amman", user_key)):
+                error = host.translate(host.current_lang(), "too_many_tries")
+                return render_template("staff_login.html", error=error), 429
+            with _db() as con:
+                row = con.execute("SELECT * FROM staff WHERE username=? AND active=1", (user,)).fetchone()
+                ok = check_password_hash(row["pass_hash"] if row else dummy, pw) and row is not None
+                if ok:
+                    now = _now()
+                    con.execute("UPDATE staff SET last_login=?, last_seen=? WHERE id=?", (now, now, row["id"]))
+                    con.commit()
+            if ok:
+                security.clear("amman", ip_key)
+                security.clear("amman", user_key)
+                _start_session(dict(row))
+                g.pop("staff_row", None)
+                g.staff_log_id = row["id"]
+                return redirect(landing())
+            error = host.translate(host.current_lang(), "sf_wrong")
+        return render_template("staff_login.html", error=error)
+
+    @app.route("/staff/me", methods=["GET", "POST"])
+    def staff_me():
+        row = me()
+        if not row:
+            return redirect(url_for("staff_login"))
+        saved = False
+        if request.method == "POST":
+            name = _clean_name(request.form.get("name"))
+            if name:
+                with _db() as con:
+                    con.execute("UPDATE staff SET name=? WHERE id=?", (name, row["id"]))
+                    con.commit()
+                note(f"name: {row['name']} -> {name}")
+                row["name"], saved = name, True
+        return render_template("staff_me.html", row=row, saved=saved)
+
+    @app.route("/staff/switch/<academy>", methods=["POST"])
+    def staff_switch(academy):
+        row = me()
+        if not row or row["kind"] != "owner" or academy not in db.ACADEMIES:
+            abort(404)
+        session["academy"] = academy
+        return redirect(url_for("dashboard"))
+
+    # ---- account management: owners, or an academy's PIN admin ----
+
+    def _manager():
+        """('owner', None) or ('pin', academy); anyone else gets a 404."""
+        row = me()
+        if row:
+            if row["kind"] != "owner":
+                abort(404)
+            return "owner", None
+        if host.current_role() != "admin":
+            abort(404)
+        return "pin", db.current_academy()
+
+    def _mine(who, acad, kind, academy):
+        """May this manager touch such an account without proving the other academy's PIN?"""
+        return who == "owner" or (kind not in CROSS and academy == acad)
+
+    def _other_pin_ok(acad):
+        other = next(a for a in db.ACADEMIES if a != acad)
+        pin = (request.form.get("other_pin") or "").strip()
+        if not pin or not security.attempt(other):
+            return False
+        ok = host.admin_pin_ok(other, pin)
+        if ok:
+            security.clear(other)
+        return ok
+
+    def _page(error=None, code=200):
+        who, acad = _manager()
+        with _db() as con:
+            rows = [dict(r) for r in con.execute("SELECT * FROM staff ORDER BY active DESC, kind, name").fetchall()]
+        if who == "pin":
+            rows = [r for r in rows if r["academy"] == acad or r["kind"] in CROSS]
+        return render_template("staff_admin.html", rows=rows, kinds=KINDS, academies=db.ACADEMIES, who=who,
+                               acad=acad, cross=CROSS, error=error, saved=request.args.get("saved")), code
+
+    @app.route("/staff")
+    def staff_admin():
+        _manager()
+        return _page()
+
+    @app.route("/staff/save", methods=["POST"])
+    def staff_save():
+        who, acad = _manager()
+        f = request.form
+        sid = f.get("id", type=int)
+        lang = host.current_lang()
+        name = _clean_name(f.get("name"))
+        kind, academy = f.get("kind"), f.get("academy")
+        pw = f.get("password") or ""
+        user = (f.get("username") or "").strip().lower()
+        with _db() as con:
+            old = con.execute("SELECT * FROM staff WHERE id=?", (sid,)).fetchone() if sid else None
+        err = None
+        if sid and not old:
+            abort(404)
+        if not name or kind not in KINDS or academy not in db.ACADEMIES:
+            err = "sf_err_fields"
+        elif not old and not re.fullmatch(r"[a-z0-9._-]{3,30}", user):
+            err = "sf_err_user"
+        elif (not old or pw) and len(pw) < MIN_PASSWORD:
+            err = "sf_err_pass"
+        elif not (_mine(who, acad, kind, academy) and (not old or _mine(who, acad, old["kind"], old["academy"]))) \
+                and not _other_pin_ok(acad):
+            err = "sf_err_pin"
+        active = 1 if not old or f.get("active") else 0
+        if not err and old and me() and old["id"] == me()["id"] and (kind != "owner" or not active):
+            err = "sf_err_self"
+        if err:
+            return _page(host.translate(lang, err), 400)
+        with _db() as con:
+            if old:
+                changed = bool(pw) or kind != old["kind"] or academy != old["academy"] or active != old["active"]
+                con.execute("UPDATE staff SET name=?, kind=?, academy=?, active=?, ver=?, pass_hash=? WHERE id=?",
+                            (name, kind, academy, active, old["ver"] + (1 if changed else 0),
+                             generate_password_hash(pw) if pw else old["pass_hash"], sid))
+                if me() and old["id"] == me()["id"] and changed:
+                    session["staff_ver"] = old["ver"] + 1
+                    g.pop("staff_row", None)
+            else:
+                if con.execute("SELECT 1 FROM staff WHERE username=?", (user,)).fetchone():
+                    return _page(host.translate(lang, "sf_err_taken"), 400)
+                con.execute("INSERT INTO staff (username,name,kind,academy,pass_hash,created_at) VALUES (?,?,?,?,?,?)",
+                            (user, name, kind, academy, generate_password_hash(pw), _now()))
+            con.commit()
+        note(f"account {old['username'] if old else user}: {kind}/{academy} active={active}"
+             + (" password set" if pw else ""))
+        return redirect(url_for("staff_admin", saved=1))
+
+    @app.route("/staff/log")
+    def staff_log_page():
+        who, acad = _manager()
+        sid = request.args.get("staff", type=int)
+        week = (datetime.now(timezone.utc) - timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%S")
+        with _db() as con:
+            people = [dict(r) for r in con.execute("SELECT * FROM staff ORDER BY active DESC, name").fetchall()]
+            if who == "pin":
+                people = [p for p in people if p["academy"] == acad and p["kind"] not in CROSS]
+            ids = [p["id"] for p in people if not sid or p["id"] == sid]
+            rows = []
+            if ids:
+                marks = ",".join("?" * len(ids))
+                rows = [dict(r) for r in con.execute(
+                    f"SELECT * FROM staff_log WHERE staff_id IN ({marks}) ORDER BY id DESC LIMIT 300",
+                    ids).fetchall()]
+            counts = {r["staff_id"]: r["c"] for r in con.execute(
+                "SELECT staff_id, COUNT(*) c FROM staff_log WHERE at>? AND method<>'GET' GROUP BY staff_id",
+                (week,)).fetchall()}
+        names = {p["id"]: p["name"] for p in people}
+        return render_template("staff_log.html", people=people, rows=rows, counts=counts, names=names, sid=sid,
+                               local=_amman_time)
+
+    # ---- trials, both academies ----
+
+    def _trial_people():
+        row = me()
+        if not row or row["kind"] not in CROSS:
+            abort(404)
+
+    @app.route("/staff/trials")
+    def staff_trials():
+        _trial_people()
+        import feat_wolves_ops as ops
+        out = []
+        for slug, info in db.ACADEMIES.items():
+            with db.use_academy(slug):
+                con = db.get_db()
+                try:
+                    gname = {r["id"]: r["name_en"] or r["name_ar"] for r in
+                             con.execute("SELECT id, name_en, name_ar FROM groups").fetchall()}
+                    rows = []
+                    for r in ops.trial_rows(con):
+                        gid = con.execute("SELECT group_id FROM players WHERE id=?", (r["id"],)).fetchone()["group_id"]
+                        rows.append({**dict(r), "group": gname.get(gid, "")})
+                finally:
+                    con.close()
+            out.append((slug, info, rows))
+        return render_template("staff_trials.html", academies=out)
+
+    @app.route("/staff/trials/<academy>/<int:pid>/decline", methods=["POST"])
+    def staff_trial_decline(academy, pid):
+        _trial_people()
+        if academy not in db.ACADEMIES:
+            abort(404)
+        import feat_wolves_ops as ops
+        with db.use_academy(academy):
+            con = db.get_db()
+            try:
+                ops.not_joining(con, pid)          # only ever touches a trial without a package
+            finally:
+                con.close()
+        note(f"trial not joining: {academy} #{pid}")
+        return redirect(url_for("staff_trials"))
+
+
+def _amman_time(iso):
+    """Jordan is UTC+3 all year."""
+    if not iso:
+        return "-"
+    return (datetime.fromisoformat(iso) + timedelta(hours=3)).strftime("%d/%m %H:%M")

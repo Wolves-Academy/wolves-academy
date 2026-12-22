@@ -18,7 +18,7 @@
       <span class="sub">{{ m.gname or '' }} {{ m.slot }} · {{ t('wo_for') }} <span class="num">{{ m.missed_date }}</span></span>
       <span class="end">
         <span class="tag {{ 'tag-ok' if m.status == 'done' else 'tag-acc' }}">{{ t('wo_st_' ~ m.status) }}</span>
-        {% if m.status == 'booked' %}<button class="btn btn-line btn-sm" onclick="woCancel({{ m.id }})">{{ t('wo_cancel') }}</button>{% endif %}
+        {% if m.status == 'booked' and can('makeup_cancel') %}<button class="btn btn-line btn-sm" onclick="woCancel({{ m.id }})">{{ t('wo_cancel') }}</button>{% endif %}
       </span>
     </div>
     {% endfor %}

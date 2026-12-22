@@ -28,6 +28,7 @@
       </div>
     </form>
     <div class="flex justify-center gap-1 mt-5">
+      <a class="tb-txt" href="/staff/login">{{ t('sf_signin') }}</a>
       <button class="tb-btn" onclick="toggleTheme()" type="button" aria-label="Toggle theme"><span class="themeIcon"></span></button>
       <a class="tb-txt" href="/lang/{{ 'ar' if lang == 'en' else 'en' }}">{{ 'عربي' if lang == 'en' else 'EN' }}</a>
     </div>

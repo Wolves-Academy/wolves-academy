@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}{{ t('sf_staff') }}{% endblock %}
+{% macro account_fields(r) %}
+  <label class="field"><span class="label">{{ t('sf_display') }}</span><input name="name" value="{{ r.name if r else '' }}" maxlength="40" required class="inp inp-sm"></label>
+  <label class="field"><span class="label">{{ t('sf_role') }}</span><select name="kind" class="inp inp-sm">
+    {% for k in kinds %}<option value="{{ k }}" {% if r and r.kind == k %}selected{% endif %}>{{ t('sf_kind_' ~ k) }}</option>{% endfor %}</select></label>
+  <label class="field"><span class="label">{{ t('sf_academy') }}</span><select name="academy" class="inp inp-sm">
+    {% for slug, a in academies.items() %}<option value="{{ slug }}" {% if (r and r.academy == slug) or (not r and acad == slug) %}selected{% endif %}>{{ a.name_ar if lang == 'ar' else a.name_en }}</option>{% endfor %}</select></label>
+  <label class="field"><span class="label">{{ t('sf_new_password') if r else t('sf_password') }}</span>
+    <input name="password" type="password" minlength="6" autocomplete="new-password" dir="ltr" class="inp inp-sm" {% if not r %}required{% endif %}></label>
+  {% if who == 'pin' %}<label class="field col-span-2"><span class="label">{{ t('sf_other_pin') }}</span>
+    <input name="other_pin" type="password" autocomplete="off" dir="ltr" class="inp inp-sm"></label>{% endif %}
+{% endmacro %}
+{% block content %}
+<div class="stack">
+  <div class="flex items-center gap-3 flex-wrap"><h1 class="h-page">{{ t('sf_staff') }}</h1>
+    <a href="/staff/log" class="btn btn-line btn-sm ms-auto">{{ t('sf_log') }}</a></div>
+  <div class="sub">{{ t('sf_admin_hint') }} <span dir="ltr">/staff/login</span></div>
+  {% if error %}<div class="sheet px-4 py-3 text-bad font-semibold" role="alert">{{ error }}</div>{% endif %}
+  {% if saved %}<div class="sheet px-4 py-3 text-ok font-semibold" role="status">{{ t('sf_saved') }}</div>{% endif %}
+  <section class="sheet"><div class="rows">
+    {% for r in rows %}
+    <details>
+      <summary class="row"><span class="font-bold truncate">{{ r.name }}</span><span class="sub" dir="ltr">{{ r.username }}</span>
+        <span class="end"><span class="tag tag-acc">{{ t('sf_kind_' ~ r.kind) }}</span>{% if not r.active %}<span class="tag tag-bad">{{ t('sf_off') }}</span>{% endif %}</span></summary>
+      <form method="post" action="/staff/save" class="grid grid-cols-2 gap-3 px-4 pb-4 pt-1">
+        <input type="hidden" name="id" value="{{ r.id }}">
+        {{ account_fields(r) }}
+        <label class="check col-span-2"><input type="checkbox" name="active" value="1" {% if r.active %}checked{% endif %}> {{ t('sf_active') }}</label>
+        <button class="btn btn-ink btn-sm col-span-2">{{ t('save') }}</button>
+      </form>
+    </details>
+    {% else %}<div class="empty">{{ t('sf_none') }}</div>{% endfor %}
+  </div></section>
+  <section class="sheet"><div class="sheet-hd"><h2 class="h-sec">{{ t('sf_add') }}</h2></div>
+    <form method="post" action="/staff/save" class="sheet-bd grid grid-cols-2 gap-3">
+      <label class="field col-span-2"><span class="label">{{ t('sf_username') }}</span>
+        <input name="username" required pattern="[a-z0-9._\-]{3,30}" autocapitalize="none" autocomplete="off" dir="ltr" class="inp inp-sm"></label>
+      {{ account_fields(none) }}
+      <button class="btn btn-ink btn-sm col-span-2">{{ t('sf_add') }}</button>
+    </form></section>
+</div>
+{% endblock %}

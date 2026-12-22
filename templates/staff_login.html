@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% from "_logo.html" import logo %}
+{% block title %}{{ t('sf_signin') }}{% endblock %}
+{% block content %}
+<div class="min-h-[78vh] flex flex-col items-center justify-center fade-in">
+  <div class="w-full max-w-[380px]">
+    <div class="flex flex-col items-center text-center mb-8">{{ logo('w-[120px]') }}<span class="sub mt-3">{{ t('sf_signin') }}</span></div>
+    <form method="post" class="sheet">
+      <div class="sheet-bd !p-5 grid gap-3">
+        <label class="field"><span class="label">{{ t('sf_username') }}</span>
+          <input name="username" required autofocus autocapitalize="none" autocomplete="username" class="inp" dir="ltr"></label>
+        <label class="field"><span class="label">{{ t('sf_password') }}</span>
+          <input name="password" type="password" required autocomplete="current-password" class="inp" dir="ltr"></label>
+        {% if error %}<div class="text-bad text-sm font-semibold" role="alert">{{ error }}</div>{% endif %}
+        <button class="btn btn-ink btn-block !h-12">{{ t('login_btn') }}</button>
+      </div>
+    </form>
+    <div class="flex justify-center gap-1 mt-5">
+      <a class="tb-txt" href="/login">{{ t('sf_pin_login') }}</a>
+      <a class="tb-txt" href="/lang/{{ 'ar' if lang == 'en' else 'en' }}">{{ 'عربي' if lang == 'en' else 'EN' }}</a>
+    </div>
+  </div>
+</div>
+{% endblock %}

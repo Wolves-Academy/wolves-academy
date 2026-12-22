@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}{{ t('sf_trials') }}{% endblock %}
+{% block content %}
+<div class="stack">
+  <div class="flex items-center gap-3 flex-wrap"><h1 class="h-page">{{ t('sf_trials') }}</h1>
+    <a href="/intake" class="btn btn-ink btn-sm ms-auto">{{ t('sf_add_trial') }}</a></div>
+  {% for slug, info, rows in academies %}
+  <section class="sheet"><div class="sheet-hd"><h2 class="h-sec">{{ info.name_ar if lang == 'ar' else info.name_en }}</h2><span class="meta num">{{ rows|length }}</span></div>
+    <div class="rows">
+    {% for r in rows %}
+    <div class="row">
+      <span class="min-w-0 flex-1"><b class="block truncate">{{ r.full_name }}</b>
+        <span class="sub block truncate">{{ r.join_date }}{% if r.group %} · {{ r.group }}{% endif %}{% if r.source %} · {{ t('x_src_' ~ r.source) }}{% endif %}{% if r.referred_by_name %} · {{ r.referred_by_name }}{% endif %}</span>
+        <span class="sub num block" dir="ltr">{{ r.guardian_phone or r.phone }}</span></span>
+      <form method="post" action="/staff/trials/{{ slug }}/{{ r.id }}/decline" class="end" onsubmit='return confirm({{ t('sf_decline_q')|tojson }})'>
+        <input type="hidden" name="_academy" value="{{ academy_slug }}"><button class="btn btn-line btn-xs">{{ t('sf_not_joining') }}</button></form>
+    </div>
+    {% else %}<div class="empty">{{ t('sf_no_trials') }}</div>{% endfor %}
+  </div></section>
+  {% endfor %}
+</div>
+{% endblock %}

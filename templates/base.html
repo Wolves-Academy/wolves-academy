@@ -303,6 +303,8 @@
 <link rel="stylesheet" href="/static/app.css?v={{ ASSET_V }}">
 </head>
 <body>
+{% if role == 'staff' %}<style>form[action$="/delete"],[onclick^="togglePresent"]{display:none!important}
+form[action^="/coaches"],form[action^="/expenses"],form[action^="/salary"],section:has(> form[action^="/expenses"]){display:none!important}</style>{% endif %}
 {% from "_icons.html" import icon %}
 {% from "_logo.html" import logo %}
 
@@ -314,6 +316,13 @@
                 ('/players','users',t('nav_players'), request.path.startswith('/players') or request.path.startswith('/groups')),
                 ('/finance','wallet',t('nav_finance'), request.path.startswith('/finance') or request.path.startswith('/payments')),
                 ('/analytics','analytics',t('nav_analytics'), request.path.startswith('/analytics'))] %}
+{% elif role == 'staff' %}
+  {% for href, ep, ic, label in [('/staff/trials','staff_trials','users',t('sf_trials')), ('/finance','finance_page','wallet',t('nav_finance')),
+       ('/players','players_page','users',t('nav_players')), ('/payments','payments_page','file',t('nav_payments')),
+       ('/renewals','renewals_page','calendar',t('rn_nav')), ('/analytics','analytics_page','analytics',t('nav_analytics')),
+       ('/attendance','attendance_page','attendance',t('nav_attendance')), ('/groups','groups_page','grid',t('nav_groups'))] %}
+    {% if can(ep) %}{% set _ = NAV.append((href, ic, label, request.path.startswith(href))) %}{% endif %}
+  {% endfor %}
 {% else %}
   {% set NAV = [('/portal','clock',t('x_cp_nav'), request.path.startswith('/portal')),
                 ('/attendance','attendance',t('nav_attendance'), request.path=='/attendance')] %}
@@ -340,6 +349,10 @@
     {% if wa_enabled %}<a href="/whatsapp" class="navlink {% if request.path.startswith('/whatsapp') %}active{% endif %}">{{ icon('whatsapp','w-[18px] h-[18px]') }}{{ t('wa_nav') }}</a>{% endif %}
     <a href="/settings" class="navlink {% if request.path.startswith('/settings') %}active{% endif %}">{{ icon('settings','w-[18px] h-[18px]') }}{{ t('settings') }}</a>
     {% endif %}
+    {% if staff %}<a href="/staff/me" class="navlink {% if request.path == '/staff/me' %}active{% endif %}">{{ icon('settings','w-[18px] h-[18px]') }}{{ t('sf_me') }}</a>{% endif %}
+    {% if role == 'admin' %}<a href="/staff" class="navlink {% if request.path == '/staff' or request.path == '/staff/log' %}active{% endif %}">{{ icon('users','w-[18px] h-[18px]') }}{{ t('sf_staff') }}</a>{% endif %}
+    {% if staff and staff.kind == 'owner' %}<a href="/staff/trials" class="navlink {% if request.path == '/staff/trials' %}active{% endif %}">{{ icon('users','w-[18px] h-[18px]') }}{{ t('sf_trials') }}</a>
+    <form method="post" action="/staff/switch/{{ 'wolves' if academy_slug != 'wolves' else 'amman' }}"><button class="navlink w-full">{{ icon('renew','w-[18px] h-[18px]') }}{{ t('sf_switch', a=('وولفز' if lang == 'ar' else 'Wolves') if academy_slug != 'wolves' else ('عمّان' if lang == 'ar' else 'Amman')) }}</button></form>{% endif %}
   </nav>
   <div class="foot">
     <button class="tb-btn" onclick="Bot.open()" title="{{ t('assistant_title') }}" aria-label="{{ t('assistant_title') }}">{{ icon('search','w-[18px] h-[18px]') }}</button>
@@ -383,10 +396,15 @@
         <a class="row" href="/settings">{{ icon('settings','w-4 h-4') }}{{ t('settings') }}</a>
         <a class="row" href="/payments">{{ icon('file','w-4 h-4') }}{{ t('nav_payments') }}</a>
         <a class="row" href="/qr">{{ icon('qr','w-4 h-4') }}{{ t('qr_link') }}</a>
+        <a class="row" href="/staff">{{ icon('users','w-4 h-4') }}{{ t('sf_staff') }}</a>
+        {% if staff %}<a class="row" href="/staff/me">{{ icon('settings','w-4 h-4') }}{{ t('sf_me') }}</a>
+        {% if staff.kind == 'owner' %}<a class="row" href="/staff/trials">{{ icon('users','w-4 h-4') }}{{ t('sf_trials') }}</a>
+        <form method="post" action="/staff/switch/{{ 'wolves' if academy_slug != 'wolves' else 'amman' }}"><button class="row w-full">{{ icon('renew','w-4 h-4') }}{{ t('sf_switch', a=('وولفز' if lang == 'ar' else 'Wolves') if academy_slug != 'wolves' else ('عمّان' if lang == 'ar' else 'Amman')) }}</button></form>{% endif %}{% endif %}
         <a class="row" href="/logout">{{ icon('logout','w-4 h-4') }}{{ t('logout') }}</a>
       </div>
     </details>
     {% else %}
+    {% if role == 'staff' %}<a class="tb-btn" href="/staff/me" aria-label="{{ t('sf_me') }}">{{ icon('settings','w-[18px] h-[18px]') }}</a>{% endif %}
     <a class="tb-btn" href="/logout" aria-label="{{ t('logout') }}">{{ icon('logout','w-[18px] h-[18px]') }}</a>
     {% endif %}
   </div>

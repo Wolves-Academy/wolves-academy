@@ -121,7 +121,7 @@
       </div>
     </section>
 
-    {% if not player %}
+    {% if not player and sees_money() %}
     <!-- new player: they usually just paid, so start the package here -->
     <section class="sheet">
       <div class="sheet-hd">
@@ -180,7 +180,7 @@
     window.addEventListener('pageshow', function(){ sent=false; var b=document.getElementById('saveBtn'); if(b) b.disabled=false; }); })();
   </script>
 
-  {% if player %}
+  {% if player and can('player_delete') %}
   <form method="post" action="/players/{{ player.id }}/delete" onsubmit='return confirm({{ t('confirm_delete_player')|tojson }})'>
     <button class="btn btn-danger btn-block">{{ t('delete_player') }}</button>
   </form>
@@ -221,7 +221,7 @@ function followGroup(){
 }
 grp.addEventListener('change', followGroup);
 
-{% if not player %}
+{% if not player and sees_money() %}
 const LOCALE = {{ lang|tojson }} === 'ar' ? 'ar-JO-u-nu-latn' : 'en-GB';
 const T_PREVIEW = {{ t('p_preview')|tojson }}, T_OWE = {{ t('p_will_owe')|tojson }};
 const $ = id => document.getElementById(id);

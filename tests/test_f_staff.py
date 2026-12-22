@@ -1,0 +1,204 @@
+# -*- coding: utf-8 -*-
+"""Staff accounts: each role reaches only its own pages, money and the other academy never leak."""
+import re
+
+from harness import *
+import feat_staff  # noqa: E402
+
+PW = "sesame-99"
+PRICE = 73.37          # a price that appears nowhere else: finding it on a screen means money leaked
+AMMAN_KID = "Zaidan Ammanonly Kid"
+WOLVES_KID = "Qusai Wolvesonly Kid"
+
+
+def _account(kind, academy="wolves", user=None):
+    user = user or kind
+    with db.use_academy("amman"):
+        con = db.get_db()
+        con.execute("INSERT INTO staff (username,name,kind,academy,pass_hash,created_at) VALUES (?,?,?,?,?,?)",
+                    (user, user.title(), kind, academy, feat_staff.generate_password_hash(PW), "2026-01-01"))
+        con.commit()
+        con.close()
+
+
+def _signin(user, pw=PW):
+    c = appmod.app.test_client()
+    r = post(c, "/staff/login", {"username": user, "password": pw})
+    assert r.status_code == 302, f"staff login {user}: {r.status_code}"
+    return c
+
+
+def _seed():
+    ids = {}
+    for slug, name in (("amman", AMMAN_KID), ("wolves", WOLVES_KID)):
+        with db.use_academy(slug):
+            con = db.get_db()
+            if not con.execute("SELECT 1 FROM groups").fetchone():
+                con.execute("INSERT INTO groups (name_ar,name_en,min_age,max_age,gender,schedule_days,time_slot) "
+                            "VALUES ('أ','Group A',5,99,'mixed','','')")
+                con.commit()
+            gid = con.execute("SELECT id FROM groups LIMIT 1").fetchone()["id"]
+            pid = new_player(con, name, gid=gid, guardian_phone="0791234567")
+            db.create_subscription(con, pid, iso(-3), price=PRICE, sessions_total=12, method="cash")
+            ids[slug] = (pid, gid)
+            con.close()
+    return ids
+
+
+def _every_route():
+    for rule in appmod.app.url_map.iter_rules():
+        url = rule.rule
+        for arg in rule.arguments:
+            url = re.sub(r"<(?:\w+:)?%s>" % arg, "amman" if arg == "academy" else "1", url)
+        for m in rule.methods & {"GET", "POST"}:
+            yield rule.endpoint, m, url
+
+
+def _req(c, method, url):
+    return (get if method == "GET" else post)(c, url)
+
+
+def gate_matrix():
+    _seed()
+    for kind in ("finance", "players", "trials"):
+        _account(kind)
+    for kind in ("finance", "players", "trials"):
+        allow = feat_staff.ALLOW[kind] | feat_staff.COMMON
+        for ep, method, url in _every_route():
+            if ep in allow:
+                continue
+            c = _signin(kind)          # fresh each time: /logout and friends must not mask later routes
+            r = _req(c, method, url)
+            blocked = r.status_code == 403 or (r.status_code == 302 and method == "GET"
+                                               and r.headers["Location"].endswith(_home(kind)))
+            check(blocked, f"{kind} reached {method} {url} ({ep}) -> {r.status_code}")
+            with db.use_academy("amman"):
+                con = db.get_db()
+                con.execute("DELETE FROM login_attempts")
+                con.commit()
+                con.close()
+        c = _signin(kind)
+        r = get(c, "/")
+        check(r.status_code == 302 and r.headers["Location"].endswith(_home(kind)), f"{kind} home")
+        check(get(c, _home(kind)).status_code == 200, f"{kind} landing page opens")
+    return "GATE_MATRIX_OK"
+
+
+def _home(kind):
+    return {"finance": "/finance", "players": "/players", "trials": "/staff/trials"}[kind]
+
+
+def gate_money_and_academy():
+    ids = _seed()
+    wid, wgid = ids["wolves"]
+    for kind in ("finance", "players", "trials"):
+        _account(kind)
+    money = "73.37"
+    pages = {"players": ["/players", "/players?status=noprice", f"/players/{wid}", f"/players/{wid}/edit",
+                         "/players/new", "/groups", "/attendance", f"/api/attendance?group={wgid}",
+                         "/api/players/brief", f"/api/groups/{wgid}/members"],
+             "trials": ["/staff/trials", "/attendance", f"/api/attendance?group={wgid}", "/intake"],
+             "finance": ["/finance", "/payments", "/renewals", "/analytics", "/reports", "/players", f"/players/{wid}"]}
+    for kind, urls in pages.items():
+        c = _signin(kind)
+        for u in urls:
+            r = get(c, u)
+            text = r.get_data(as_text=True)
+            check(r.status_code == 200, f"{kind} {u} -> {r.status_code}")
+            if u != "/staff/trials":
+                check(AMMAN_KID not in text, f"{kind} {u} shows an Amman player")
+            if kind != "finance":
+                check(money not in text, f"{kind} {u} shows a price")
+    c = _signin("finance")
+    check(money in get(c, f"/players/{wid}").get_data(as_text=True), "finance sees the price")
+    # a new player by the players role never creates money, whatever is posted
+    c = _signin("players")
+    r = post(c, "/players/new", {"first_name": "Nour", "middle_name": "Sami", "last_name": "Test", "gender": "M",
+                                 "group_id": str(wgid), "create_sub": "1", "sub_price": "99", "sub_paid": "99",
+                                 "source": "friend"})
+    check(r.status_code == 302, f"players add -> {r.status_code}")
+    with db.use_academy("wolves"):
+        con = db.get_db()
+        row = con.execute("SELECT id, added_by FROM players WHERE full_name LIKE 'Nour%'").fetchone()
+        check(row is not None, "player saved in the staff member's academy")
+        check(row and not con.execute("SELECT 1 FROM subscriptions WHERE player_id=?", (row["id"],)).fetchone(),
+              "no subscription created by a no-money role")
+        con.close()
+    return "GATE_MONEY_OK"
+
+
+def gate_trials():
+    _seed()
+    _account("trials", "amman")
+    c = _signin("trials")
+    for slug, nm in (("amman", "Amtrial"), ("wolves", "Wotrial")):
+        r = post(c, "/intake/add", {"academy": slug, "kind": "player", "first_name": nm, "middle_name": "A",
+                                    "last_name": "Kid", "phone": "0790000000", "source": "friend"})
+        check(r.status_code == 200 and r.get_json()["kind"] == "trial", f"trial add {slug}: {r.status_code}")
+    text = get(c, "/staff/trials").get_data(as_text=True)
+    check("Amtrial" in text and "Wotrial" in text, "both academies listed")
+    with db.use_academy("wolves"):
+        con = db.get_db()
+        tid = con.execute("SELECT id FROM players WHERE full_name LIKE 'Wotrial%'").fetchone()["id"]
+        paid = con.execute("SELECT id FROM players WHERE full_name=?", (WOLVES_KID,)).fetchone()["id"]
+        con.close()
+    post(c, f"/staff/trials/wolves/{tid}/decline")
+    post(c, f"/staff/trials/wolves/{paid}/decline")
+    with db.use_academy("wolves"):
+        con = db.get_db()
+        st = {r["id"]: r["status"] for r in con.execute("SELECT id, status FROM players").fetchall()}
+        con.close()
+        check(st[tid] == "left" and st[paid] == "active", "decline touches trials only")
+    return "GATE_TRIALS_OK"
+
+
+def gate_accounts():
+    _seed()
+    admin = login("amman")
+    base = {"username": "rana", "name": "Rana", "kind": "players", "academy": "amman", "password": PW}
+    check(post(admin, "/staff/save", base).status_code == 302, "PIN admin creates own-academy account")
+    with db.use_academy("wolves"):
+        wpin = db.get_settings()["admin_pin"]
+    for bad in ({"username": "boss", "kind": "owner"}, {"username": "wf", "academy": "wolves"},
+                {"username": "tr", "kind": "trials"}, {"username": "boss", "kind": "owner", "other_pin": "999999"}):
+        check(post(admin, "/staff/save", {**base, **bad}).status_code == 400, f"refused without other PIN {bad}")
+    check(post(admin, "/staff/save", {**base, "username": "boss", "name": "Boss", "kind": "owner",
+                                      "other_pin": wpin}).status_code == 302, "owner with both PINs")
+    with db.use_academy("amman"):
+        con = db.get_db()
+        rows = {r["username"]: dict(r) for r in con.execute("SELECT * FROM staff").fetchall()}
+        con.close()
+    check(set(rows) == {"rana", "boss"} and PW not in rows["rana"]["pass_hash"], "stored hashed")
+    # one-academy admin cannot edit the owner, nor promote their own staff
+    check(post(admin, "/staff/save", {**base, "id": rows["boss"]["id"], "name": "x"}).status_code == 400, "no demote")
+    check(post(admin, "/staff/save", {**base, "id": rows["rana"]["id"], "kind": "owner",
+                                      "active": "1"}).status_code == 400, "no promote")
+    rana = _signin("rana")
+    check(get(rana, "/staff").status_code != 200, "staff cannot manage accounts")
+    post(rana, "/staff/me", {"name": "Rana K"})
+    check("Rana K" in get(rana, "/staff/me").get_data(as_text=True), "own display name")
+    post(rana, "/staff/me", {"name": "Rana K", "kind": "owner"})
+    check(get(rana, "/finance").status_code == 302, "role not self-editable")
+    post(admin, "/staff/save", {**base, "id": rows["rana"]["id"], "password": ""})     # active unticked
+    r = get(rana, "/players")
+    check(r.status_code == 302 and "/login" in r.headers["Location"], "switched off = signed out at once")
+    # owner: both academies, and the log shows what staff did
+    boss = _signin("boss")
+    check(AMMAN_KID in get(boss, "/players").get_data(as_text=True), "owner home academy")
+    post(boss, "/staff/switch/wolves")
+    text = get(boss, "/players").get_data(as_text=True)
+    check(WOLVES_KID in text and AMMAN_KID not in text, "owner switched academy")
+    log = get(boss, "/staff/log")
+    check(log.status_code == 200 and "name: Rana -&gt; Rana K" in log.get_data(as_text=True), "log has the change")
+    with db.use_academy("wolves"):
+        con = db.get_db()
+        check(con.execute("SELECT COUNT(*) c FROM staff").fetchone()["c"] == 0, "wolves holds no accounts")
+        con.close()
+    for _ in range(25):
+        r = post(appmod.app.test_client(), "/staff/login", {"username": "boss", "password": "nope-nope"})
+    check(r.status_code == 429, "guessing is throttled")
+    check(login("amman") is not None, "staff guessing never locks the PIN login")
+    return "GATE_ACCOUNTS_OK"
+
+
+main({"matrix": gate_matrix, "money": gate_money_and_academy, "trials": gate_trials, "accounts": gate_accounts})

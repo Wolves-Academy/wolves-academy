@@ -23,6 +23,7 @@ from flask import (Flask, Response, abort, jsonify, redirect, render_template, r
 
 import database as db
 import security
+import feat_staff
 import excel_io
 import assistant as ai
 from i18n import translate
@@ -93,6 +94,12 @@ is_local_request = security.is_local_request   # laptop only; never on Vercel or
 
 
 def current_role():
+    if session.get("staff_id"):                  # a staff login is never upgraded, not even on the laptop
+        row = feat_staff.me()
+        if not row:
+            session.clear()
+            return None
+        return "admin" if row["kind"] == "owner" else "staff"
     if is_local_request():
         return "admin"
     role = session.get("role")
@@ -127,7 +134,12 @@ def require_role(*roles):
                 if request.path.startswith("/api/"):
                     return jsonify({"error": "auth"}), 401
                 return redirect(url_for("login", next=request.path))
-            if roles and role not in roles:
+            if role == "staff":
+                if not feat_staff.allowed(request.endpoint):
+                    if request.path.startswith("/api/") or request.method != "GET":
+                        return jsonify({"error": "forbidden"}), 403
+                    return redirect(feat_staff.landing())
+            elif roles and role not in roles:
                 if request.path.startswith("/api/"):
                     return jsonify({"error": "forbidden"}), 403
                 return redirect(url_for("attendance_page"))
@@ -180,6 +192,15 @@ def manifest():
     return Response(json.dumps(m), mimetype="application/manifest+json")
 
 
+def admin_pin_ok(academy, pin):
+    """One rule for every place an academy's admin PIN is accepted: online, a default PIN opens nothing."""
+    with db.use_academy(academy):
+        real = str(db.get_settings().get("admin_pin") or "")
+    if os.environ.get("VERCEL") and real in ("", "0000", "1234"):
+        return False
+    return security.same(pin, real)
+
+
 @app.route("/login", methods=["GET", "POST"])
 def login():
     error = None
@@ -205,9 +226,8 @@ def login():
                 st = db.get_settings()
                 con = db.get_db()
                 try:
-                    is_admin = security.same(pin, st.get("admin_pin"))
-                    if is_admin and os.environ.get("VERCEL") and str(st.get("admin_pin")) in ("0000", "1234"):
-                        is_admin = False       # online, a default PIN never opens the admin screens
+                    is_admin = admin_pin_ok(chosen, pin)
+                    if not is_admin and security.same(pin, st.get("admin_pin")):
                         error = translate(current_lang(), "x_default_pin")
                     coach = None if is_admin else db.coach_by_code(con, pin)
                     if coach:
@@ -318,6 +338,8 @@ LOGO_SVG_URI = urllib.parse.quote(
 
 def marker():
     """Who is acting: the coach's own name, or "admin"."""
+    if session.get("staff_id") and feat_staff.me():
+        return feat_staff.me()["name"]
     return session.get("coach_name") if current_role() == "coach" else "admin"
 
 
@@ -434,6 +456,8 @@ def home():
         return redirect(url_for("login"))
     if role == "coach":
         return redirect(url_for("attendance_page"))
+    if role == "staff":
+        return redirect(feat_staff.landing())
     return redirect(url_for("dashboard"))
 
 
@@ -542,6 +566,8 @@ def players_page():
     if status == "renewal":                        # the Status dropdown's "Needs renewal"
         status, renewal = "", True
     pkg = status if status in ("withpkg", "nopkg", "noprice") else ""   # package filters
+    if pkg == "noprice" and not feat_staff.sees_money():
+        pkg = status = ""
     if pkg:
         status = "active"
     standing_filter = not pkg and status in ("active", "inactive")   # by subscription, not the stored flag
@@ -793,6 +819,8 @@ def player_form(pid=None):
             cols = ("full_name,first_name,middle_name,last_name,school,birth_date,gender,phone,guardian_name,"
                     "guardian_phone,parent2_name,parent2_phone,group_id,join_date,notes,status,trial_used,slots")
             if player:
+                feat_staff.note(f"edited player #{pid} {full}" + (f", group {player['group_id']} -> {group_id}"
+                                if player["group_id"] != group_id else ""))
                 con.execute(f"UPDATE players SET {', '.join(c + '=?' for c in cols.split(','))} WHERE id=?",
                             vals + (pid,))
                 con.commit()
@@ -810,12 +838,13 @@ def player_form(pid=None):
             cur = con.execute(f"INSERT INTO players ({cols}) VALUES ({','.join('?' * len(vals))})", vals)
             con.commit()
             new_id = cur.lastrowid
+            feat_staff.note(f"added player #{new_id} {full}")
             if db.academy_info()["model"] == "private":
                 __import__("feat_wolves_ops").save_form_fields(con, new_id, f)
             if new_status == "frozen":
                 db.freeze_player(con, new_id)
             # a new player normally means they just paid, start their subscription
-            if f.get("create_sub"):
+            if f.get("create_sub") and feat_staff.sees_money():
                 try:
                     db.create_subscription(
                         con, new_id,
@@ -919,6 +948,11 @@ def player_card(pid):
     prev_expiry, suggested_start = _renewal_start(info)
     schedule = _schedule_lines(con, p)
     con.close()
+    if not feat_staff.sees_money():
+        pays, subs, balance = [], [], 0
+        if info.get("sub"):
+            info = {**info, "sub": {**dict(info["sub"]), "price": None}}
+        wa = wa_link(p["guardian_phone"] or p["parent2_phone"] or p["phone"], "")
     return render_template("player_card.html", p=p, info=info, subs=subs, pays=pays, att=att,
                            att_stats=att_stats, wa=wa, settings=st, prev_expiry=prev_expiry,
                            suggested_start=suggested_start, balance=balance, freezes=freezes,
@@ -1013,6 +1047,7 @@ def api_renew(pid):
         return jsonify({"error": "bank_amount"}), 400
     sub = con.execute("SELECT expiry_date FROM subscriptions WHERE id=?", (sub_id,)).fetchone()
     con.close()
+    feat_staff.note(f"renewed player #{pid}: price {data.get('price')}, paid {data.get('amount')}, receipt {receipt}")
     return jsonify({"ok": True, "subscription_id": sub_id, "receipt_no": receipt,
                     "expiry": sub["expiry_date"] if sub else None})
 
@@ -1040,6 +1075,7 @@ def api_pay(pid):
         return jsonify({"error": "bank_amount"}), 400
     bal = db.player_balance(con, pid)
     con.close()
+    feat_staff.note(f"payment {amount:g} from player #{pid}, receipt {receipt}")
     return jsonify({"ok": True, "receipt_no": receipt, "balance": bal})
 
 
@@ -1112,6 +1148,7 @@ def api_unfreeze(pid):
 def api_approve(pid):
     con = db.get_db()
     con.execute("UPDATE players SET status='active' WHERE id=? AND status='pending'", (pid,))
+    feat_staff.note(f"approved player #{pid}")
     con.commit()
     con.close()
     return jsonify({"ok": True})
@@ -1175,6 +1212,7 @@ def subscription_edit(sid):
             expiry_date=(f.get("expiry_date") or None),
             status=(f.get("status") or None))
     pid = sub["player_id"] if sub else None
+    feat_staff.note(f"edited subscription #{sid} of player #{pid}: price {f.get('price')}, sessions {f.get('sessions_total')}")
     con.close()
     return redirect(url_for("player_card", pid=pid) if pid else url_for("players_page"))
 
@@ -1198,6 +1236,7 @@ def payment_edit(pay_id):
             return jsonify({"error": "bank_amount"}), 400
         con.execute("UPDATE payments SET amount=?, method=?, date=?, note=?, bank_amount=? WHERE id=?",
                     (amount, method, pdate, note, bank, pay_id))
+        feat_staff.note(f"edited payment #{pay_id}: {pay['amount']:g} {pay['method']} {pay['date']} -> {amount:g} {method} {pdate}")
         con.commit()
     pid = pay["player_id"] if pay else None
     con.close()
@@ -1291,7 +1330,7 @@ def _tile(con, p, st, m=None):
         "status": m["status"] if m else "none",
         "left": info["left"], "paid": info["active"],
         "total": (info["sub"] or {}).get("sessions_total") or 0 if info["active"] else 0,
-        "unpaid": bool(m and m["unpaid"]),
+        "unpaid": bool(m and m["unpaid"]) and feat_staff.sees_money(),
         "trial": bool(m and "trial" in m.keys() and m["trial"]),
         # never paid and never had the free trial: the first session is free
         "trial_ok": not p["trial_used"] and not db._player_subs(con, p["id"]),
@@ -1441,7 +1480,7 @@ def api_attendance_mark():
     trial_ok = not p["trial_used"] and not con.execute(
         "SELECT 1 FROM subscriptions WHERE player_id=? LIMIT 1", (p["id"],)).fetchone()
     con.close()
-    return jsonify({"ok": True, "status": result["status"], "unpaid": result["unpaid"],
+    return jsonify({"ok": True, "status": result["status"], "unpaid": result["unpaid"] and feat_staff.sees_money(),
                     "trial": result.get("trial", False), "trial_ok": trial_ok,
                     "left": info["left"], "paid": info["active"]})
 
@@ -1719,6 +1758,7 @@ def groups_save():
                     "VALUES (?,?,?,?,?,?,?,?,?)", vals)
     con.commit()
     con.close()
+    feat_staff.note(f"{'edited' if gid else 'created'} group {vals[1] or vals[0]}")
     return redirect(security.safe_local(f.get("back"), url_for("groups_page")))
 
 
@@ -2703,7 +2743,7 @@ INTAKE_SOURCES = ("instagram", "friend", "school", "walk_in", "whatsapp", "other
 
 @app.route("/intake")
 def intake_page():
-    if current_role() not in ("intake", "admin"):
+    if current_role() not in ("intake", "admin", "staff"):    # staff reach here only if their role allows it
         return redirect(url_for("login", academy="intake"))
     return render_template("intake.html", academies=db.ACADEMIES, sources=INTAKE_SOURCES)
 
@@ -2711,7 +2751,7 @@ def intake_page():
 @app.route("/intake/groups")
 def intake_groups():
     """Group names for the chosen academy only (id + name), nothing else."""
-    if current_role() != "intake" and current_role() != "admin":
+    if current_role() not in ("intake", "admin", "staff"):
         return jsonify({"error": "auth"}), 401
     slug = request.args.get("academy")
     if slug not in db.ACADEMIES or (current_role() == "admin" and slug != db.current_academy()):
@@ -2731,13 +2771,13 @@ def _clean(v, n):
 
 @app.route("/intake/add", methods=["POST"])
 def intake_add():
-    if current_role() not in ("intake", "admin"):
+    if current_role() not in ("intake", "admin", "staff"):
         return jsonify({"error": "auth"}), 401
     f = request.form
     slug = f.get("academy")
     if slug not in db.ACADEMIES or (current_role() == "admin" and slug != db.current_academy()):
         return jsonify({"error": "academy"}), 400      # an admin adds to their own academy only
-    kind = "trial" if f.get("kind") == "trial" else "player"
+    kind = "trial" if f.get("kind") == "trial" or current_role() == "staff" else "player"
     parts = _name3(f)
     phone = re.sub(r"[^\d+]", "", f.get("phone") or "")[:16]
     if not parts:
@@ -2775,12 +2815,13 @@ def intake_add():
             con.commit()
         finally:
             con.close()
+    feat_staff.note(f"added {kind} #{pid} {name} ({slug})")
     return jsonify({"ok": True, "id": pid, "academy": slug, "kind": kind})
 
 
 # feature modules (each owns its routes, tables, strings and tests): see docs/PLAN_TWO_ACADEMIES.md
 FEATURES = ["feat_packages", "feat_renewals", "feat_cliq", "feat_wolves_ops", "feat_coach_portal",
-            "feat_whatsapp", "feat_reports"]
+            "feat_whatsapp", "feat_reports", "feat_staff"]
 for _name in FEATURES:
     try:
         __import__(_name).register(app)

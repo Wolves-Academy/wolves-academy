@@ -102,6 +102,11 @@ def init(app):
         # 1. academy comes from the signed session only
         slug = session.get("academy")
         db.set_academy(slug if slug in db.ACADEMIES else "amman")
+        if session.get("staff_id"):                 # staff: academy from their account, then what their role allows
+            import feat_staff
+            denied = feat_staff.gate()
+            if denied is not None:
+                return denied
         if request.method not in ("GET", "HEAD", "OPTIONS"):
             claimed = request.headers.get("X-Academy") or request.form.get("_academy")
             if claimed and session.get("academy") and claimed != session.get("academy"):
@@ -154,14 +159,15 @@ def too_many_failures_over(academy, key=None):
         con = db.get_db()
         try:
             key = key or "ip:" + client_ip()
-            kind = "intake:" if key.startswith("intake:") else "ip:"      # intake guesses never lock an academy's logins
+            kind = next((k for k in ("intake:", "staffu:", "staff:") if key.startswith(k)), "ip:")   # these never lock PIN logins
             ip_n = con.execute("SELECT COUNT(*) c FROM login_attempts WHERE key=? AND at>?",
                                (key, since)).fetchone()["c"]
             all_n = con.execute("SELECT COUNT(*) c FROM login_attempts WHERE key LIKE ? AND at>?",
                                 (kind + "%", since)).fetchone()["c"]
         finally:
             con.close()
-    return ip_n > FAIL_LIMIT_IP or all_n > FAIL_LIMIT_ALL
+    limit = 20 if kind == "staffu:" else FAIL_LIMIT_IP     # per account: higher, so a stranger cannot easily lock someone out
+    return ip_n > limit or all_n > FAIL_LIMIT_ALL
 
 
 def clear(academy, key=None):

@@ -17,7 +17,7 @@
         {% if p.status=='frozen' %}<span class="tag tag-acc">{{ t('st_frozen') }}</span>{% endif %}
         {% if p.status=='left' %}<span class="tag tag-mute">{{ t('st_out') }}</span>{% endif %}{% if p.status=='callback' %}<span class="tag tag-mute">{{ t('st_callback') }}</span>{% endif %}
         {% if not p.trial_used and not info.sub %}<span class="tag tag-ok">{{ t('trial_tag') }}</span>{% endif %}
-        {% if info.active and not info.sub.price %}<span class="tag tag-warn">{{ t('w_price_not_set') }}</span>{% endif %}
+        {% if info.active and not info.sub.price and sees_money() %}<span class="tag tag-warn">{{ t('w_price_not_set') }}</span>{% endif %}
       </div>
       <div class="sub truncate mt-0.5">{{ p.school or '' }}{% if p.school %} · {% endif %}{{ gname.get(p.group_id) or p.group_name or '-' }}</div>
       <div class="mt-1.5 flex items-center gap-2.5 flex-wrap">
@@ -54,9 +54,9 @@
       <div class="sub mt-1 num">{{ t('p_showing', n=total) }}</div>
     </div>
     <div class="ms-auto flex gap-2 flex-wrap justify-end">
-      <a href="/players/setup" class="btn btn-line btn-sm">{{ icon('edit','w-4 h-4') }}{{ t('w_quick_setup') }}</a>
-      <a href="/groups" class="btn btn-line btn-sm">{{ icon('grid','w-4 h-4') }}{{ t('nav_groups') }}</a>
-      <a href="/players/new" class="btn btn-ink btn-sm">{{ icon('plus','w-4 h-4') }}{{ t('new_player') }}</a>
+      {% if can('players_setup') %}<a href="/players/setup" class="btn btn-line btn-sm">{{ icon('edit','w-4 h-4') }}{{ t('w_quick_setup') }}</a>{% endif %}
+      {% if can('groups_page') %}<a href="/groups" class="btn btn-line btn-sm">{{ icon('grid','w-4 h-4') }}{{ t('nav_groups') }}</a>{% endif %}
+      {% if can('player_form') %}<a href="/players/new" class="btn btn-ink btn-sm">{{ icon('plus','w-4 h-4') }}{{ t('new_player') }}</a>{% endif %}
     </div>
   </div>
 
@@ -81,7 +81,7 @@
           <option value="">{{ t('all_statuses') }} ({{ st_all }})</option>
           <option value="withpkg" {% if f_status == 'withpkg' %}selected{% endif %}>{{ t('w_f_withpkg') }}</option>
           <option value="renewal" {% if f_renewal %}selected{% endif %}>{{ t('needs_renewal') }}</option>
-          <option value="noprice" {% if f_status == 'noprice' %}selected{% endif %}>{{ t('w_f_noprice') }}</option>
+          {% if sees_money() %}<option value="noprice" {% if f_status == 'noprice' %}selected{% endif %}>{{ t('w_f_noprice') }}</option>{% endif %}
           <option value="nopkg" {% if f_status == 'nopkg' %}selected{% endif %}>{{ t('w_f_nopkg') }}</option>
           {% for k, label in [('active', t('st_active')), ('inactive', t('x_rp_no_sub')), ('frozen', t('st_frozen')), ('pending', t('pending_badge')), ('left', t('st_out')), ('callback', t('st_callback'))] %}
           <option value="{{ k }}" {% if f_status == k %}selected{% endif %}>{{ label }} ({{ status_counts.get(k, 0) }})</option>{% endfor %}
@@ -124,7 +124,7 @@
     </div>
   </section>
 
-  <details class="sheet">
+  {% if role != 'staff' %}<details class="sheet">
     <summary class="sheet-hd cursor-pointer"><h2 class="h-sec">{{ t('wp_excel_tools') }}</h2>
       <span class="meta">{{ icon('download','w-4 h-4') }}</span></summary>
     <div class="sheet-bd">
@@ -141,6 +141,6 @@
         <button class="btn btn-line btn-sm">{{ icon('upload','w-4 h-4') }}{{ t('imp_groups_btn') }}</button>
       </form>
     </div>
-  </details>
+  </details>{% endif %}
 </div>
 {% endblock %}
