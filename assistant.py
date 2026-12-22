@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Wolves Sports Academy, smart assistant.
+"""Wolfie, the academy helper.
 
 NOT a real LLM. An Arabic/English normalization + intent-matching engine over
 the SQLite DB. Returns structured replies the chat drawer renders (player names
@@ -42,6 +42,19 @@ SUGGESTIONS = {
 }
 
 
+_NEEDS = [("api_pay",), ("api_pay",), ("api_pay",), ("api_pay",), ("api_pay",), ("attendance_page",),
+          ("player_card",), ("attendance_page",)]          # one per SUGGESTIONS entry, same order
+_HOW = {"en": [("How do I add a player?", "player_form"), ("How do I take attendance?", "attendance_page"),
+               ("How many trials?", "staff_trials")],
+        "ar": [("كيف أضيف لاعب؟", "player_form"), ("كيف آخذ الحضور؟", "attendance_page"), ("كم تجربة عنا؟", "staff_trials")]}
+
+
+def suggestions(lang, can):
+    lang = lang if lang in SUGGESTIONS else "en"
+    out = [s for s, need in zip(SUGGESTIONS[lang], _NEEDS) if all(can(e) for e in need)]
+    return (out + [q for q, ep in _HOW[lang] if can(ep)])[:8]
+
+
 def _reply(text, rows=None, kind="text"):
     return {"kind": kind, "text": text, "rows": rows or []}
 
@@ -63,16 +76,129 @@ def _row(p, sub):
             "phone": p["guardian_phone"] or p["phone"], "sub": sub}
 
 
-def ask(con, raw, lang="en"):
-    """Return {kind, text, rows}. Rows get WhatsApp links added by the caller."""
+def _links(text, *links):
+    return {"kind": "links", "text": text, "rows": [], "links": [{"label": l, "href": h} for l, h in links]}
+
+
+def _denied(ar):
+    return _reply("هاد مش ضمن صلاحيتك." if ar else "That is not part of your account.")
+
+
+# (words, endpoint that must be allowed, answer en, answer ar, page, button en, button ar); first match wins
+HOWTO = [
+    (("group", "مجموعه", "كروب", "جروب"), ("change", "move", "نقل", "غير", "انقل"), "player_form",
+     "Open the player, press Edit, pick the new group, Save.", "افتح اللاعب، اضغط تعديل، اختار المجموعة، واحفظ.",
+     "/players", "Players", "اللاعبين"),
+    (("group", "مجموعه", "كروب", "جروب"), (), "groups_save",
+     "Open Groups and fill the New group form, or type: create group Stars.",
+     "افتح المجموعات وعبّي نموذج مجموعة جديدة، أو اكتب: اعمل كروب النجوم.", "/groups", "Groups", "المجموعات"),
+    (("trial", "تجربه", "تجريب"), (), "intake_add",
+     "Press Add trial, fill the three names and the phone, Save.", "اضغط إضافة تجربة، عبّي الاسم الثلاثي والرقم، واحفظ.",
+     "/intake", "Add trial", "إضافة تجربة"),
+    (("attendance", "present", "حضور", "غياب"), (), "attendance_page",
+     "Open Attendance, pick the group and date, tap each player.", "افتح الحضور، اختار المجموعة والتاريخ، واضغط على كل لاعب.",
+     "/attendance", "Attendance", "الحضور"),
+    (("pay", "paid", "دفع", "دفعه", "قبض"), (), "api_pay",
+     "Open the player and press Record payment.", "افتح اللاعب واضغط تسجيل دفعة.",
+     "/renewals", "Who is due", "مين عليه تجديد"),
+    (("renew", "subscription", "package", "تجديد", "اشتراك"), (), "api_renew",
+     "Open the player and press Renew.", "افتح اللاعب واضغط تجديد.", "/renewals", "Renewals", "التجديدات"),
+    (("freeze", "تجميد", "جمد"), (), "api_freeze",
+     "Open the player and press Freeze.", "افتح اللاعب واضغط تجميد.", "/players", "Players", "اللاعبين"),
+    (("player", "لاعب"), (), "player_form",
+     "Press New player, fill the form, Save.", "اضغط لاعب جديد، عبّي النموذج، واحفظ.",
+     "/players/new", "New player", "لاعب جديد"),
+    (("revenue", "money", "cliq", "bank", "expense", "دخل", "ايراد", "كليك", "بنك", "مصاريف"), (), "finance_page",
+     "Finance shows income, costs and the CliQ bank fee. Payments shows what each transfer delivered to the bank.",
+     "المالية فيها الدخل والمصاريف وعمولة كليك. الدفعات بتبين قديش وصل البنك من كل تحويل.",
+     "/finance", "Finance", "المالية"),
+    (("name", "اسمي", "الاسم"), (), "staff_me",
+     "Open My account and change your display name.", "افتح حسابي وغيّر الاسم الظاهر.", "/staff/me", "My account", "حسابي"),
+    (("staff", "account", "password", "موظف", "حساب", "كلمه السر"), (), "staff_admin",
+     "Open Staff to add accounts and set passwords.", "افتح الموظفين لإضافة حسابات وتعيين كلمات السر.",
+     "/staff", "Staff", "الموظفين"),
+]
+
+_CREATE_GROUP = re.compile(
+    r"^\s*(?:please\s+)?(?:create|add|make|new)\s+(?:a\s+)?(?:new\s+)?group\s+(?:called\s+|named\s+)?(.{1,40}?)\s*$|"
+    r"^\s*(?:اعمل|انشئ|أنشئ|انشأ|ضيف|أضف|اضف)\s+(?:لي\s+)?(?:مجموعة|مجموعه|كروب|جروب|قروب)\s+(?:جديدة\s+|جديده\s+)?(?:اسمها\s+|اسمه\s+)?(.{1,40}?)\s*$",
+    re.I)
+
+
+def ask(con, raw, lang="en", can=lambda endpoint: True):
+    """Return {kind, text, rows, links?, confirm?}. Every answer is limited to what `can` allows the asker."""
     t = normalize(raw)
     ar = lang == "ar"
     st = db.get_settings()
     month = date.today().strftime("%Y-%m")
+    money, players, att = can("api_pay"), can("player_card"), can("attendance_page")
+
+    m = _CREATE_GROUP.match(raw or "")
+    if m:
+        if not can("groups_save"):
+            return _denied(ar)
+        name = " ".join((m.group(1) or m.group(2)).split())
+        return {"kind": "confirm", "rows": [],
+                "text": (f"أعمل مجموعة اسمها «{name}»؟" if ar else f'Create a group called "{name}"?'),
+                "confirm": {"action": "create_group", "name": name, "label": "إنشاء" if ar else "Create"}}
+
+    if _has(t, "how do", "how to", "how can", "where do", "where is", "كيف", "وين"):
+        for words, extra, ep, en, arb, href, len_, lar in HOWTO:
+            if _has(t, *words) and (not extra or _has(t, *extra)):
+                if not can(ep):
+                    return _denied(ar)
+                return _links(arb if ar else en, (lar if ar else len_, href))
+
+    if _has(t, "trial", "تجربه", "تجريب"):
+        href = "/staff/trials" if can("staff_trials") else ("/trials" if can("trials_page") else None)
+        if not href:
+            return _denied(ar)
+        import feat_wolves_ops as ops
+        both = can("staff_trials") and can("intake_add")
+        slugs = list(db.ACADEMIES) if both else [db.current_academy()]
+        parts = []
+        for slug in slugs:
+            with db.use_academy(slug):
+                c2 = db.get_db()
+                try:
+                    n = len(ops.trial_rows(c2))
+                finally:
+                    c2.close()
+            info = db.ACADEMIES[slug]
+            parts.append(f"{info['name_ar'] if ar else info['name_en']}: {n}")
+        text = ("تجارب مفتوحة، " if ar else "Open trials. ") + "، ".join(parts) if ar else "Open trials. " + ", ".join(parts)
+        return _links(text, ("التجارب" if ar else "Trials", href))
+
+    if _has(t, "group", "مجموعه", "كروب", "جروب", "قروب"):
+        if not (can("groups_page") or att):
+            return _denied(ar)
+        groups = con.execute("SELECT * FROM groups ORDER BY id").fetchall()
+        hit = next((g for g in groups for n in (g["name_en"], g["name_ar"])
+                    if n and re.search(r"(?<!\w)" + re.escape(normalize(n)) + r"(?!\w)", t)), None)
+        if hit:
+            n = con.execute("SELECT COUNT(*) c FROM players WHERE group_id=? AND status IN ('active','frozen','pending')",
+                            (hit["id"],)).fetchone()["c"]
+            gname = (hit["name_ar"] if ar else hit["name_en"]) or hit["name_ar"]
+            when = db.slots_label(db.group_slots(hit), lang) or ("بدون مواعيد" if ar else "no training days set")
+            return _reply(f"{gname}: {n} لاعب، {when}." if ar else f"{gname}: {n} players, {when}.")
+        return _reply((f"عندنا {len(groups)} مجموعة. اكتب اسم المجموعة لتفاصيلها." if ar
+                       else f"There are {len(groups)} groups. Name one for its details."))
+
+    if _has(t, "how many", "number of", "count", "كم", "قديش", "عدد") \
+            and _has(t, "left", "quit", "out", "callback", "call back", "طلع", "ترك", "انسحب", "طالع"):
+        if not (players or money):
+            return _denied(ar)
+        st_ = "callback" if _has(t, "callback", "call back") else "left"
+        n = con.execute("SELECT COUNT(*) c FROM players WHERE status=?", (st_,)).fetchone()["c"]
+        if st_ == "callback":
+            return _reply(f"للمعاودة: {n}." if ar else f"Callback: {n}.")
+        return _reply(f"اللي طلعوا: {n}." if ar else f"Players out: {n}.")
 
     # money owed (package balances + unpaid sessions)
     if _has(t, "owe", "owed", "debt", "unpaid", "not paid", "balance due", "عليه", "عليهم", "دين", "ديون",
             "ما دفع", "مش مدفوع"):
+        if not money:
+            return _denied(ar)
         owed = db.money_owed(con, st)
         if not owed["rows"]:
             return _reply("ما في حدا عليه اشي." if ar else "Nobody owes anything.")
@@ -89,12 +215,16 @@ def ask(con, raw, lang="en"):
 
     # cash in the box
     if _has(t, "cash", "box", "in hand", "صندوق", "كاش", "معنا", "رصيد"):
+        if not money:
+            return _denied(ar)
         bal = db.cash_balance(con, st)
         return _reply((f"المفروض بالصندوق هلأ: {bal:g} دينار (الواصل ناقص كل المصاريف والرواتب المدفوعة)." if ar
                        else f"Cash that should be in the box: {bal:g} JD (received minus all costs and salaries paid)."))
 
     # salaries
     if _has(t, "salary", "salaries", "coach pay", "رواتب", "راتب", "معاش"):
+        if not money:
+            return _denied(ar)
         s = db.salaries_unpaid(con)
         if not s["rows"]:
             return _reply("كل الرواتب مدفوعة." if ar else "All salaries are paid.")
@@ -104,6 +234,8 @@ def ask(con, raw, lang="en"):
 
     # frozen
     if _has(t, "frozen", "freeze", "مجمد", "مجمدين", "تجميد"):
+        if not players:
+            return _denied(ar)
         rows = con.execute("SELECT * FROM players WHERE status='frozen' ORDER BY full_name").fetchall()
         if not rows:
             return _reply("ما في لاعبين مجمدين." if ar else "No frozen players.")
@@ -113,6 +245,8 @@ def ask(con, raw, lang="en"):
     # revenue
     if _has(t, "revenue", "income", "money", "earn", "دخل", "ايراد", "مقبوضات", "فلوس", "قبض") \
             and not _has(t, "debt", "unpaid", "دين", "دفع"):
+        if not money:
+            return _denied(ar)
         if _has(t, "today", "اليوم"):
             v = con.execute("SELECT COALESCE(SUM(amount),0) s FROM payments WHERE date=?",
                             (date.today().isoformat(),)).fetchone()["s"]
@@ -123,6 +257,8 @@ def ask(con, raw, lang="en"):
 
     # best month
     if _has(t, "best month", "top month", "افضل شهر", "احسن شهر", "اعلى شهر"):
+        if not money:
+            return _denied(ar)
         r = con.execute("SELECT substr(date,1,7) m, SUM(amount) s FROM payments "
                         "GROUP BY m ORDER BY s DESC LIMIT 1").fetchone()
         if not r:
@@ -132,6 +268,8 @@ def ask(con, raw, lang="en"):
 
     # attendance rate
     if _has(t, "attendance rate", "rate", "نسبه الحضور", "نسبة الحضور", "معدل الحضور"):
+        if not (att or money):
+            return _denied(ar)
         rate = db.month_attendance_rate(con, month)
         if rate is None:
             return _reply("ما في حضور مسجّل هالشهر." if ar else "No attendance logged this month.")
@@ -140,6 +278,8 @@ def ask(con, raw, lang="en"):
 
     # absent today
     if _has(t, "absent", "غاب", "غايب", "غياب"):
+        if not att:
+            return _denied(ar)
         d = date.today().isoformat()
         rows = con.execute(
             "SELECT p.* FROM attendance a JOIN players p ON p.id=a.player_id "
@@ -152,6 +292,8 @@ def ask(con, raw, lang="en"):
 
     # present today
     if _has(t, "present today", "who came", "حضر اليوم", "مين حضر", "الحاضرين"):
+        if not att:
+            return _denied(ar)
         d = date.today().isoformat()
         n = con.execute("SELECT COUNT(*) c FROM attendance WHERE session_date=? AND status='present'",
                         (d,)).fetchone()["c"]
@@ -160,11 +302,15 @@ def ask(con, raw, lang="en"):
     # active count
     if _has(t, "how many", "count", "number", "كم", "قديش", "عدد") \
             and _has(t, "player", "active", "لاعب", "فعال", "لاعبين"):
+        if not (players or money):
+            return _denied(ar)
         n = len(_live(con))
         return _reply((f"عدد اللاعبين الفعالين: {n}." if ar else f"Active players: {n}."))
 
     # unpaid
     if _has(t, "unpaid", "not paid", "debt", "owe", "ما دفع", "مدفوع", "دين", "بدون اشتراك"):
+        if not money:
+            return _denied(ar)
         rows = con.execute(
             "SELECT DISTINCT p.* FROM attendance a JOIN players p ON p.id=a.player_id "
             "WHERE a.unpaid=1 ORDER BY p.full_name").fetchall()
@@ -177,6 +323,8 @@ def ask(con, raw, lang="en"):
     # renewal / expiring
     if _has(t, "renew", "expire", "expiring", "ending", "soon",
             "تجديد", "بينتهي", "بيخلص", "قرب", "خلص", "منتهي"):
+        if not money:
+            return _denied(ar)
         days = _extract_int(t) or 5
         rows = []
         for p in _active_players(con):
@@ -198,6 +346,8 @@ def ask(con, raw, lang="en"):
 
     # birthdays
     if _has(t, "birthday", "عيد ميلاد", "مواليد", "اعياد"):
+        if not players:
+            return _denied(ar)
         mm = date.today().strftime("%m")
         rows = con.execute("SELECT * FROM players WHERE substr(birth_date,6,2)=? AND status='active' "
                            "ORDER BY substr(birth_date,9,2)", (mm,)).fetchall()
@@ -214,6 +364,10 @@ def ask(con, raw, lang="en"):
                               (d,)).fetchone()["c"]
         rev = con.execute("SELECT COALESCE(SUM(amount),0) s FROM payments WHERE date LIKE ?",
                           (month + "%",)).fetchone()["s"]
+        if not money:
+            if not att:
+                return _denied(ar)
+            return _reply(f"حضر اليوم: {present}" if ar else f"Present today: {present}")
         owed = db.money_owed(con, st)["total"]
         bal = db.cash_balance(con, st)
         if ar:
@@ -223,7 +377,7 @@ def ask(con, raw, lang="en"):
                       f"Owed to you: {owed:g} JD\nCash in the box: {bal:g} JD")
 
     # player lookup by name
-    hit = _find_player(con, t)
+    hit = _find_player(con, t) if players else None
     if hit:
         p = hit
         sub = db.get_active_subscription(con, p["id"])

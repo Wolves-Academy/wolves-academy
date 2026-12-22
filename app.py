@@ -1837,7 +1837,7 @@ def groups_page():
 @app.route("/api/assistant/suggestions")
 @require_role("admin")
 def api_assistant_suggestions():
-    return jsonify({"suggestions": ai.SUGGESTIONS.get(current_lang(), ai.SUGGESTIONS["en"])})
+    return jsonify({"suggestions": ai.suggestions(current_lang(), feat_staff.can)})
 
 
 @app.route("/api/assistant", methods=["POST"])
@@ -1846,16 +1846,45 @@ def api_assistant():
     q = (request.get_json(force=True).get("q") or "").strip()
     lang = current_lang()
     con = db.get_db()
-    reply = ai.ask(con, q, lang)
+    reply = ai.ask(con, q[:200], lang, feat_staff.can)
     st = db.get_settings()
     # enrich rows with a ready WhatsApp link (renewal template)
     for row in reply.get("rows", []):
         phone = row.get("phone")
         if phone:
-            msg = render_template_msg(st["template_renewal"], row["name"], row.get("left", ""), st["monthly_price"])
+            msg = render_template_msg(st["template_renewal"], row["name"], row.get("left", ""), st["monthly_price"]) \
+                if feat_staff.sees_money() else ""      # the renewal text carries the price
             row["wa"] = wa_link(phone, msg)
     con.close()
     return jsonify(reply)
+
+
+@app.route("/api/assistant/act", methods=["POST"])
+@require_role("admin")
+def api_assistant_act():
+    """The only things Wolfie can change, each after a confirm tap and a fresh permission check."""
+    data = request.get_json(silent=True) or {}
+    ar = current_lang() == "ar"
+    name = " ".join(str(data.get("name") or "").split())[:40]
+    if data.get("action") != "create_group" or not name:
+        return jsonify({"error": "invalid"}), 400
+    if not feat_staff.can("groups_save"):
+        return jsonify({"error": "forbidden"}), 403
+    con = db.get_db()
+    try:
+        if con.execute("SELECT 1 FROM groups WHERE LOWER(name_en)=LOWER(?) OR name_ar=?", (name, name)).fetchone():
+            return jsonify({"kind": "text", "rows": [],
+                            "text": "في مجموعة بهالاسم." if ar else "A group with that name already exists."})
+        con.execute("INSERT INTO groups (name_ar,name_en,min_age,max_age,gender,schedule_days,time_slot,wa_link,slots) "
+                    "VALUES (?,?,0,99,'mixed','','','','[]')", (name, name))
+        con.commit()
+    finally:
+        con.close()
+    feat_staff.note(f"created group {name} (Wolfie)")
+    return jsonify({"kind": "links", "rows": [],
+                    "text": f"انعملت «{name}». حدد أيام التمرين من المجموعات." if ar
+                    else f'Created "{name}". Set its training days in Groups.',
+                    "links": [{"label": "المجموعات" if ar else "Groups", "href": "/groups"}]})
 
 
 # ---------------- analytics ----------------

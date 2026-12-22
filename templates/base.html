@@ -439,7 +439,9 @@ form[action^="/coaches"],form[action^="/expenses"],form[action^="/salary"],secti
   <div class="p-3 border-t border-edge">
     <div class="chips mb-2.5" id="chatChips"></div>
     <div class="flex gap-2">
-      <input id="chatInput" class="inp" placeholder="{{ t('assistant_ph') }}" onkeydown="if(event.key==='Enter')Bot.send()">
+      <button type="button" id="micLang" class="btn btn-line btn-sm shrink-0 hidden" onclick="Voice.swap()"></button>
+      <button type="button" id="micBtn" class="btn btn-line btn-icon shrink-0 hidden" onclick="Voice.toggle()" aria-label="{{ t('voice_btn') }}" aria-pressed="false">{{ icon('mic','w-4 h-4') }}</button>
+      <input id="chatInput" class="inp min-w-0" placeholder="{{ t('assistant_ph') }}" onkeydown="if(event.key==='Enter')Bot.send()">
       <button onclick="Bot.send()" class="btn btn-ink btn-icon shrink-0" aria-label="Send">{{ icon('send','w-4 h-4') }}</button>
     </div>
   </div>
@@ -498,12 +500,32 @@ form[action^="/coaches"],form[action^="/expenses"],form[action^="/salary"],secti
 </script>
 {% if role and role != 'intake' %}
 <script>
+// voice typing: the browser's own speech recognition (free); it only fills the box, the person presses send
+const Voice = {
+  Rec: window.SpeechRecognition || window.webkitSpeechRecognition, rec:null, lang: {{ ('ar-JO' if lang == 'ar' else 'en-US')|tojson }},
+  init(){ if(!this.Rec) return; ['micBtn','micLang'].forEach(id=>document.getElementById(id).classList.remove('hidden')); this.label(); },
+  label(){ document.getElementById('micLang').textContent = this.lang === 'ar-JO' ? 'ع' : 'EN'; },
+  swap(){ this.stop(); this.lang = this.lang === 'ar-JO' ? 'en-US' : 'ar-JO'; this.label(); },
+  mark(on){ const b=document.getElementById('micBtn'); b.setAttribute('aria-pressed', on); b.classList.toggle('btn-ink', on); b.classList.toggle('btn-line', !on); },
+  stop(){ if(this.rec){ this.rec.abort(); this.rec=null; this.mark(false); } },
+  toggle(){
+    if(this.rec){ this.rec.stop(); return; }
+    const r = new this.Rec(), input = document.getElementById('chatInput');
+    r.lang = this.lang; r.interimResults = true;
+    r.onresult = e => { input.value = Array.from(e.results).map(x => x[0].transcript).join(' '); };
+    r.onerror = e => { if(e.error !== 'aborted') toast(e.error === 'not-allowed' ? {{ t('voice_denied')|tojson }} : {{ t('voice_fail')|tojson }}); };
+    r.onend = () => { if(this.rec === r){ this.rec=null; this.mark(false); input.focus(); } };
+    this.rec = r; this.mark(true);
+    try{ r.start(); }catch(e){ this.rec=null; this.mark(false); toast({{ t('voice_fail')|tojson }}); }
+  }
+};
 const Bot = {
   ready:false, suggestions:[],
   async ensure(){
     if(this.ready) return;
     try{ const r=await fetch('/api/assistant/suggestions'); const d=await r.json(); this.suggestions=d.suggestions||[]; }catch(e){}
     this.ready=true;
+    Voice.init();
     document.getElementById('chatChips').innerHTML=(this.suggestions).map(s=>
       `<button class="da-tab" onclick="Bot.ask(this.dataset.q)" data-q="${_esc(s)}">${_esc(s)}</button>`).join('');
     this.botSay({text:{{ t('assistant_greeting')|tojson }}, rows:[]});
@@ -529,7 +551,17 @@ const Bot = {
       }).join('');
       b.insertAdjacentHTML('beforeend',`<div class="botrows">${rows}</div>`);
     }
+    (r.links||[]).forEach(l=>b.insertAdjacentHTML('beforeend',`<a class="btn btn-line btn-sm self-start" href="${_esc(l.href)}">${_esc(l.label)}</a>`));
+    if(r.confirm){
+      const btn=document.createElement('button'); btn.className='btn btn-ink btn-sm self-start'; btn.textContent=r.confirm.label;
+      btn.onclick=()=>{ btn.disabled=true; this.act(r.confirm); };
+      b.appendChild(btn);
+    }
     b.scrollTop=b.scrollHeight;
+  },
+  async act(c){
+    try{ const r=await fetch('/api/assistant/act',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(c)});
+      if(!r.ok) throw 0; this.botSay(await r.json()); }catch(e){ this.botSay({text:{{ t('assistant_err')|tojson }}}); }
   },
   typing(){ const b=document.getElementById('chatBody'); b.insertAdjacentHTML('beforeend',`<div class="typing" id="botTyping"><i></i><i></i><i></i></div>`); b.scrollTop=b.scrollHeight; },
   send(){ const i=document.getElementById('chatInput'); const q=i.value.trim(); if(!q)return; i.value=''; this.ask(q); },

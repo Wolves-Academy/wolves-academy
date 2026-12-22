@@ -92,7 +92,7 @@ def can(endpoint):
     """For templates: may the person looking at this page use that endpoint?"""
     if session.get("staff_id"):
         return allowed(endpoint)
-    return True          # PIN admin and coach pages already decide by role
+    return endpoint != "staff_me"      # PIN admin and coach pages already decide by role; no personal account
 
 
 def sees_money():

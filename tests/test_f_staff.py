@@ -201,4 +201,47 @@ def gate_accounts():
     return "GATE_ACCOUNTS_OK"
 
 
-main({"matrix": gate_matrix, "money": gate_money_and_academy, "trials": gate_trials, "accounts": gate_accounts})
+def gate_wolfie():
+    ids = _seed()
+    for kind in ("finance", "players", "trials"):
+        _account(kind)
+    questions = ["who owes money", "cash in the box", "revenue this month", "best month", "salaries due",
+                 "who needs renewal", "today summary", "مين عليه مصاري", "قديش دخل هالشهر", WOLVES_KID,
+                 "how do i record a payment", "how do i add a player", "create group Falcons", "how many trials",
+                 "how many players left", "Group A group info", "frozen players", "who was absent today"]
+
+    def answers(user):
+        c = _signin(user)
+        out = {}
+        for q in questions:
+            r = c.post("/api/assistant", json={"q": q}, environ_base=REMOTE)
+            check(r.status_code == 200, f"{user} ask {q!r} -> {r.status_code}")
+            out[q] = r.get_data(as_text=True) if r.status_code != 200 else str(r.get_json())
+        return c, out
+
+    for kind in ("players", "trials"):
+        c, a = answers(kind)
+        for q, text in a.items():
+            check("73.37" not in text and " JD" not in text and "دينار" not in text, f"{kind} money leak on {q!r}: {text[:150]}")
+            check(AMMAN_KID not in text, f"{kind} academy leak on {q!r}")
+    _, a = answers("players")
+    check("'confirm'" in a["create group Falcons"] and "/players/new" in a["how do i add a player"], "players actions")
+    c, a = answers("finance")
+    check("/players/new" not in a["how do i add a player"] and "'confirm'" not in a["create group Falcons"],
+          "finance gets no editing help")
+    r = c.post("/api/assistant/act", json={"action": "create_group", "name": "Falcons"}, environ_base=REMOTE)
+    check(r.status_code == 403, f"finance create group -> {r.status_code}")
+    c = _signin("players")
+    r = c.post("/api/assistant/act", json={"action": "create_group", "name": "Falcons"}, environ_base=REMOTE)
+    check(r.status_code == 200 and "links" in r.get_json(), "players creates the group")
+    with db.use_academy("wolves"):
+        con = db.get_db()
+        check(con.execute("SELECT COUNT(*) c FROM groups WHERE name_en='Falcons'").fetchone()["c"] == 1, "one group")
+        con.close()
+    t = _signin("trials")
+    r = t.post("/api/assistant", json={"q": WOLVES_KID}, environ_base=REMOTE).get_json()
+    check(not r["rows"], "trials cannot look players up")
+    return "GATE_WOLFIE_OK"
+
+
+main({"wolfie": gate_wolfie, "matrix": gate_matrix, "money": gate_money_and_academy, "trials": gate_trials, "accounts": gate_accounts})
