@@ -350,7 +350,39 @@ def gate_contact():
     return "GATE_CONTACT_OK"
 
 
+def gate_audience():
+    tomorrow = date.today() + timedelta(days=1)
+    gid = add_group("A", [db.WEEKDAY_NAMES[tomorrow.weekday()]])
+    add(gid, "Kid", guardian_phone="0791000001", phone="0791000003")
+    add(gid, "NoPhone", guardian_phone="0791000002")
+    add(gid, "Blocked", parent2_phone="0791000004", phone="0791000004", mother_no_contact=1)
+    c = login("wolves")
+    form = {"group_id": gid, "template": "training_reminder"}
+    r = get(c, f"/whatsapp/remind/{gid}")
+    html, parents_tok = r.get_data(as_text=True), tokens_of(r)[0]
+    check("Send 2 messages" in html and "+962791000003" not in html, "parents by default")
+    r = post(c, "/whatsapp/preview", {**form, "audience": "players"})
+    html, players_tok = r.get_data(as_text=True), tokens_of(r)[0]
+    check("Send 1 messages" in html and "+962791000003" in html and "+962791000001" not in html, "player numbers only")
+    check(post(c, "/whatsapp/send", {**form, "audience": "players", "confirm": parents_tok}).status_code == 400
+          and post(c, "/whatsapp/send", {**form, "confirm": players_tok}).status_code == 400, "audience bound to token")
+    check(post(c, "/whatsapp/send", {**form, "audience": "players", "confirm": players_tok}).status_code == 302, "players send")
+    reasons = {i["player_name"]: i["reason"] for i in rows("SELECT * FROM wa_send_items WHERE status='skipped'")}
+    check(reasons == {"NoPhone": "no_valid_number", "Blocked": "do_not_contact"}, "players skips: " + str(reasons))
+    check(not tokens_of(post(c, "/whatsapp/preview", {**form, "audience": "players"})), "players: already sent")
+    check(post(c, "/whatsapp/send", {**form, "confirm": parents_tok}).status_code == 302, "parents is its own send")
+    check([s["audience"] for s in rows("SELECT * FROM wa_sends ORDER BY id")] == ["players", "parents"], "recorded")
+    check("Players" in get(c, "/whatsapp/history").get_data(as_text=True), "shown in history")
+    page = get(c, "/players/new").get_data(as_text=True)
+    check("Receiving parent" in page and 'value="player"' not in page, "profile field")
+    with db.use_academy("wolves"):
+        con = db.get_db(); con.execute("UPDATE players SET contact_pref='player' WHERE full_name='Kid'"); con.commit(); con.close()
+    pid = rows("SELECT id FROM players WHERE full_name='Kid'")[0]["id"]
+    check('value="player" selected' in get(c, f"/players/{pid}/edit").get_data(as_text=True), "saved player value kept")
+    return "GATE_AUDIENCE_OK"
+
+
 if __name__ == "__main__":
     main({"academy": gate_academy, "cost": gate_cost, "confirm": gate_confirm, "rules": gate_rules,
           "failure": gate_failure, "webhook": gate_webhook, "signup": gate_signup, "isolation": gate_isolation,
-          "remind": gate_remind, "contact": gate_contact})
+          "remind": gate_remind, "contact": gate_contact, "audience": gate_audience})

@@ -42,6 +42,7 @@ BUILTIN = [{"name": REMINDER, "language": "ar", "category": "utility",
             "params": ["player_name", "group_name", "details"]}]
 DETAILS_CAP = 500
 PREFS = ("", "father", "mother", "both", "player")
+AUDIENCES = ("parents", "players")   # chosen per send; parents = each player's receiving parent
 GRAPH = "https://graph.facebook.com"
 RANK = {"queued": 0, "sent": 1, "delivered": 2, "read": 3}
 
@@ -72,8 +73,11 @@ def _migrate(con):
                       ("mother_no_contact", "INTEGER DEFAULT 0")):
         if col not in cols:
             con.execute(f"ALTER TABLE players ADD COLUMN {col} {kind}")
-    if "dedupe_key" not in db._columns(con, "wa_sends"):
+    cols = db._columns(con, "wa_sends")
+    if "dedupe_key" not in cols:
         con.execute("ALTER TABLE wa_sends ADD COLUMN dedupe_key TEXT")
+    if "audience" not in cols:
+        con.execute("ALTER TABLE wa_sends ADD COLUMN audience TEXT DEFAULT 'parents'")
     con.execute("CREATE UNIQUE INDEX IF NOT EXISTS wa_sends_dedupe ON wa_sends (dedupe_key)")
 
 
@@ -205,19 +209,19 @@ def find_template(name):
     return next((t for t in templates() if t.get("name") == name), None)
 
 
-def contact_numbers(p):
-    """-> (numbers this player's preference asks for, numbers marked "don't contact")."""
+def contact_numbers(p, audience="parents"):
+    """-> (numbers this send asks for, numbers marked "don't contact")."""
     father, mother = to_e164(p["guardian_phone"]), to_e164(p["parent2_phone"])
     blocked = {n for n, no in ((father, p["father_no_contact"]), (mother, p["mother_no_contact"])) if no and n}
     father = None if p["father_no_contact"] else father
     mother = None if p["mother_no_contact"] else mother
-    pref = p["contact_pref"] or ""
+    pref = "player" if audience == "players" else p["contact_pref"] or ""
     want = {"father": [father], "mother": [mother], "both": [father, mother],
             "player": [to_e164(p["phone"])]}.get(pref, [father or mother])
     return [n for n in dict.fromkeys(want) if n], blocked
 
 
-def recipients(con, gid, on=None):
+def recipients(con, gid, on=None, audience="parents"):
     """-> (send, skipped). send = [{ids, names, phone}] one entry per distinct number; skipped = [{id, name, reason}].
     on = a session date: only the players who train with this group that weekday (and are not frozen then)."""
     g = con.execute("SELECT * FROM groups WHERE id=?", (gid,)).fetchone()
@@ -230,7 +234,7 @@ def recipients(con, gid, on=None):
         if on and (not {f"{gid}:*", f"{gid}:{db.WEEKDAY_NAMES[on.weekday()]}"} & set(db.player_tokens(p))
                    or db.frozen_on(con, p["id"], on)):
             continue
-        members.append((p, *contact_numbers(p)))
+        members.append((p, *contact_numbers(p, audience)))
     # "don't contact" is about the number: a sibling's record must not bring it back
     blocked = set().union(*(b for _, _, b in members)) if members else set()
     by_phone, skipped = {}, []
@@ -240,7 +244,7 @@ def recipients(con, gid, on=None):
             continue
         phones = [n for n in want if n not in blocked]
         if not phones:
-            pref = p["contact_pref"] or ""
+            pref = "player" if audience == "players" else p["contact_pref"] or ""
             refused = (want or (p["father_no_contact"] and pref in ("", "father", "both"))
                        or (p["mother_no_contact"] and pref in ("", "mother", "both")))
             skipped.append({"id": p["id"], "name": p["full_name"],
@@ -267,23 +271,25 @@ def session_time_on(g, d, settings):
     return (g["time_slot"] or "") if day in db.days_on(settings, d) else None
 
 
-def plan(con, g, tpl, details):
+def plan(con, g, tpl, details, audience="parents"):
     """Everything a send depends on. problem != '' means nothing can be sent.
-    key = one send per group + template + session date (today for templates that are not about a session)."""
+    key = one send per group + template + session date (today if not about a session) + audience."""
+    audience = audience if audience in AUDIENCES else "parents"
     d, extra, problem, on = date.today(), {}, "", None
     if tpl["name"] == REMINDER:
         d = on = d + timedelta(days=1)
         when = session_time_on(g, d, db.get_settings())
         problem = "no_session" if when is None else ("no_time" if not when else "")
         extra["session_time"] = when or ""
-    key = f"{g['id']}|{tpl['name']}|{d.isoformat()}"
+    key = f"{g['id']}|{tpl['name']}|{d.isoformat()}|{audience}"
     if "details" in tpl.get("params", []):
         details = " ".join((details or "").split())[:DETAILS_CAP]
         extra["details"] = details
         problem = problem or ("" if details else "need_details")
         key += "|" + hashlib.sha1(details.encode()).hexdigest()[:12]
-    send, skipped = ([], []) if problem else recipients(con, g["id"], on)
-    return {"send": send, "skipped": skipped, "extra": extra, "key": key, "problem": problem}
+    send, skipped = ([], []) if problem else recipients(con, g["id"], on, audience)
+    return {"send": send, "skipped": skipped, "extra": extra, "key": key, "problem": problem,
+            "audience": audience}
 
 
 def already_sent(con, key):
@@ -393,14 +399,14 @@ def register(app):
             con.close()
         return redirect(security.safe_local(request.form.get("next"), "/whatsapp"))
 
-    def _preview(gid, name, details=""):
+    def _preview(gid, name, details="", audience="parents"):
         tpl = find_template(name)
         con = db.get_db()
         try:
             g = con.execute("SELECT * FROM groups WHERE id=?", (gid,)).fetchone() if gid else None
             if not g or not tpl:
                 abort(400)
-            pl = plan(con, g, tpl, details)
+            pl = plan(con, g, tpl, details, audience)
             dup = already_sent(con, pl["key"])
         finally:
             con.close()
@@ -410,7 +416,7 @@ def register(app):
         return render_template(
             "wa_preview.html", g=g, tpl=tpl, send=send, skipped=pl["skipped"], capped=capped, max_n=MAX_RECIPIENTS,
             rate=c["rate"], total=c["total"], mode=get_provider().name, problem=pl["problem"], dup=dup,
-            details=pl["extra"].get("details", ""),
+            details=pl["extra"].get("details", ""), audience=pl["audience"],
             token=preview_token(app, gid, tpl["name"], pl) if send and not capped and not dup else "",
             sample=params_for(tpl, send[0], g, pl["extra"]) if send else [])
 
@@ -419,7 +425,7 @@ def register(app):
     def wa_preview():
         wolves_only()
         return _preview(request.form.get("group_id", type=int), request.form.get("template", ""),
-                        request.form.get("details", ""))
+                        request.form.get("details", ""), request.form.get("audience", ""))
 
     @app.route("/whatsapp/remind/<int:gid>")
     @require_role("admin")
@@ -437,7 +443,7 @@ def register(app):
             g = con.execute("SELECT * FROM groups WHERE id=?", (gid,)).fetchone() if gid else None
             if not g or not tpl:
                 abort(400)
-            pl = plan(con, g, tpl, request.form.get("details", ""))
+            pl = plan(con, g, tpl, request.form.get("details", ""), request.form.get("audience", ""))
             send, skipped = pl["send"], pl["skipped"]
             nonce = token_ok(app, request.form.get("confirm", ""), gid, tpl["name"], pl)
             if not nonce or not send or len(send) > MAX_RECIPIENTS:
@@ -455,9 +461,9 @@ def register(app):
                                 "AND i.status IN ('queued','sent','delivered','read'))", (pl["key"],))
                     cur = con.execute(
                         "INSERT INTO wa_sends (nonce, dedupe_key, group_id, group_name, template_name, language, category, rate, "
-                        "recipients, skipped, provider, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                        "recipients, skipped, provider, created_by, created_at, audience) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                         (nonce, pl["key"], gid, g["name_en"] or g["name_ar"], tpl["name"], tpl["language"], tpl["category"],
-                         c["rate"], len(send), len(skipped), provider.name, m.marker(), _now()))
+                         c["rate"], len(send), len(skipped), provider.name, m.marker(), _now(), pl["audience"]))
                     sid = cur.lastrowid
                     for r in send:
                         con.execute("INSERT INTO wa_send_items (send_id, player_id, player_name, phone, status, updated_at) "

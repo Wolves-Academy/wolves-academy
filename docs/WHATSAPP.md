@@ -29,10 +29,11 @@ A saved template with the same name overrides the built-in entry.
 On Groups (Wolves, admin) the send icon opens `/whatsapp/remind/<group>`: preview, then one "Send N messages" button. Nothing is offered when the group has no session tomorrow (including cancelled days) or the session has no time. Only players who train that weekday and are not frozen are included.
 
 ## Who receives
-`players.contact_pref`: empty = father (`guardian_phone`), else mother (`parent2_phone`); `father`, `mother`, `both`, `player` (`phone`). `father_no_contact` / `mother_no_contact` win over the preference, for that number on any sibling. The player's own number is used only with `player`. One copy per number per send.
+Each send is to **Parents** (default) or **Players**, chosen on the preview and recorded in history (`wa_sends.audience`). Players = the player's own number (`phone`) only; no number or a number marked "don't contact" is skipped. Parents = each player's receiving parent, set on the profile:
+`players.contact_pref`: empty = father (`guardian_phone`), else mother (`parent2_phone`); `father`, `mother`, `both`, `player` (`phone`). `father_no_contact` / `mother_no_contact` win over the preference, for that number on any sibling. The player's own number is used only for a Players send, or when the profile already says `player`. One copy per number per send.
 
 ## Duplicate protection
-`wa_sends.dedupe_key` (unique) = group + template + date (tomorrow for the reminder, today otherwise; templates with `details` also include the text). A repeat is refused unless every message of the earlier attempt failed. A send interrupted mid-way keeps its `queued` rows and stays blocked, since delivery is unknown.
+`wa_sends.dedupe_key` (unique) = group + template + date + audience (tomorrow for the reminder, today otherwise; templates with `details` also include the text). A repeat is refused unless every message of the earlier attempt failed. A send interrupted mid-way keeps its `queued` rows and stays blocked, since delivery is unknown.
 
 ## Verified against current Meta docs (developers.facebook.com, at build time)
 - Send: `POST https://graph.facebook.com/{version}/{phone_number_id}/messages`, `Authorization: Bearer <token>`; body `messaging_product=whatsapp, recipient_type=individual, to, type=template, template{name, language{code}, components[{type=body, parameters[{type=text,text}]}]}`; response `messages[0].id`.
@@ -48,7 +49,7 @@ On Groups (Wolves, admin) the send icon opens `/whatsapp/remind/<group>`: previe
    Alternative without embedded signup: `WA_ACCESS_TOKEN`, `WA_PHONE_NUMBER_ID`, `WA_WABA_ID` (env wins over the stored token).
 4. Meta app > WhatsApp > Configuration: callback URL `https://<your-domain>/whatsapp/webhook`, verify token = `WA_VERIFY_TOKEN`, subscribe to `messages`.
 5. Add the domain to the app's allowed domains / JS SDK settings so the Connect button works.
-6. Billing set up on the WhatsApp Business Account. Save templates (exact name + language) on `/whatsapp`, then test with a small group.
+6. Billing set up on the WhatsApp Business Account: the academy pays Meta directly, with its own card. Save templates (exact name + language) on `/whatsapp`, then test with a small group.
 
 ## Notes
 - The stored token lives in the Wolves `settings` JSON (also in backups); it is never rendered (last 4 chars only) or logged.

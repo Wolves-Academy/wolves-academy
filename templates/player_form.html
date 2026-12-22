@@ -97,7 +97,8 @@
         {% if wa_enabled %}
         <label class="field"><span class="label">{{ t('wa_pref') }}</span>
           <select name="contact_pref" class="inp">
-            {% for v in ['', 'father', 'mother', 'both', 'player'] %}<option value="{{ v }}" {% if val('contact_pref') == v %}selected{% endif %}>{{ t('wa_pref_' ~ (v or 'default')) }}</option>{% endfor %}
+            {# 'player' stays selectable only where already saved: the send screen has its own Players choice #}
+            {% for v in ['', 'mother', 'father', 'both'] + (['player'] if val('contact_pref') == 'player' else []) %}<option value="{{ v }}" {% if val('contact_pref') == v %}selected{% endif %}>{{ t('wa_pref_' ~ (v or 'default')) }}</option>{% endfor %}
           </select></label>
         <div class="grid content-end">
           {% for k in ['father_no_contact', 'mother_no_contact'] %}
@@ -105,7 +106,7 @@
           {% endfor %}
         </div>
         {% endif %}
-        <label class="field"><span class="label">{{ t('wp_player_phone') }}</span>
+        <label class="field"><span class="label">{{ t('wa_player_phone' if wa_enabled else 'wp_player_phone') }}</span>
           <input id="phone" name="phone" value="{{ val('phone') }}" inputmode="tel" placeholder="07XXXXXXXX" class="inp num"></label>
         <label class="field sm:col-span-2"><span class="label">{{ t('notes') }}</span>
           <textarea id="notes" name="notes" rows="2" class="inp">{{ val('notes') }}</textarea></label>
