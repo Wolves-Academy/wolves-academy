@@ -15,7 +15,7 @@ import database as db
 
 # the only endpoints an "intake" session may reach (everything else is refused)
 INTAKE_ENDPOINTS = {"intake_page", "intake_add", "login", "logout", "static", "service_worker", "manifest",
-                    "set_lang", "healthz", "intake_groups"}
+                    "set_lang", "healthz", "intake_groups", "staff_setup"}
 FAIL_LIMIT_IP = 5            # wrong codes per IP in the window
 FAIL_LIMIT_ALL = 200          # wrong codes per academy in the window (rotating IPs)
 WINDOW_MIN = 15

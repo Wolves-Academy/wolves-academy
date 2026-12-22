@@ -19,10 +19,13 @@
         <button class="btn btn-ink btn-block !h-12">{{ t('save') }}</button>
       </div>
     </form>{% endif %}
+    <div class="flex justify-center mt-5"><a class="tb-txt" id="langSwap" href="/lang/{{ 'ar' if lang == 'en' else 'en' }}">{{ 'عربي' if lang == 'en' else 'EN' }}</a></div>
   </div>
 </div>
 {% endblock %}
 {% block scripts %}<script>
 (function(){ const box=document.getElementById('token'); if(!box) return;
-  if(location.hash.length>1){ box.value=location.hash.slice(1); history.replaceState(null,'',location.pathname); } })();
+  if(location.hash.length>1){ box.value=location.hash.slice(1); history.replaceState(null,'',location.pathname); }
+  if(box.value) document.getElementById('langSwap').href += '#' + box.value;   // the redirect keeps the fragment
+})();
 </script>{% endblock %}

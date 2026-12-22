@@ -307,13 +307,13 @@ def register(app):
         def fail(err, code=400):
             return render_template("staff_setup.html", error=host.translate(lang, err), done=None, token=token), code
 
-        if not security.attempt("amman", key):
-            return fail("too_many_tries", 429)
-        err = _bad_password(pw, f.get("confirm"))
+        err = _bad_password(pw, f.get("confirm"))      # typos cost no tries: nothing secret is checked here
         if err:
             return fail(err)
+        if not security.attempt("amman", key):
+            return fail("too_many_tries", 429)
         with _db() as con:
-            row = con.execute("SELECT id, username FROM staff WHERE setup_hash=? AND setup_expires>? AND active=1",
+            row = con.execute("SELECT id, username, academy FROM staff WHERE setup_hash=? AND setup_expires>? AND active=1",
                               (_digest(token), _now())).fetchone() if token else None
             if row:
                 cur = con.execute("UPDATE staff SET pass_hash=?, setup_hash=NULL, setup_expires=NULL, ver=ver+1 "
@@ -323,7 +323,7 @@ def register(app):
                     row = None
                 else:
                     con.execute("INSERT INTO staff_log (staff_id,at,academy,method,endpoint,path,status,detail) "
-                                "VALUES (?,?,?,?,?,?,?,?)", (row["id"], _now(), db_academy(), "POST", "staff_setup",
+                                "VALUES (?,?,?,?,?,?,?,?)", (row["id"], _now(), row["academy"], "POST", "staff_setup",
                                                              "/staff/setup", 200, "set password from setup link"))
                 con.commit()
         if not row:

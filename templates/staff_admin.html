@@ -49,6 +49,7 @@
 </div>
 {% endblock %}
 {% block scripts %}{% if link %}<script>
+history.replaceState(null,'','/staff');   // a reload must not make a second link and cancel this one
 const box=document.getElementById('setupLink'); box.value=location.origin+box.value;
 document.getElementById('copyLink').onclick=async()=>{ box.select(); try{ await navigator.clipboard.writeText(box.value); toast({{ t('sf_copied')|tojson }}); }catch(e){ document.execCommand('copy'); } };
 </script>{% endif %}{% endblock %}

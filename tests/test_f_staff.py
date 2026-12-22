@@ -291,6 +291,10 @@ def gate_links():
 
     base = {"username": "rana", "name": "Rana", "kind": "players", "academy": "amman"}
     tok = token(post(admin, "/staff/save", base))
+    for _ in range(8):
+        post(anon, "/staff/setup", {"token": tok, "password": "Aaaaaa1", "confirm": "Bbbbbb1"})
+    check(post(anon, "/staff/setup", {"token": "x" * 40, "password": "Aaaaaa1", "confirm": "Aaaaaa1"}).status_code == 400,
+          "typos do not lock setup")
     check(row("rana")["pass_hash"] == "" and tok not in str(row("rana")), "no password, only a hash of the link")
     for pw in ("", "x", "nope-nope"):
         sql("DELETE FROM login_attempts")
@@ -301,6 +305,11 @@ def gate_links():
     r = use(tok)
     check(r.status_code == 200 and "rana" in r.get_data(as_text=True), "password set, username shown")
     check(use(tok, "Second-pass-1").status_code == 400, "single use")
+    with db.use_academy("amman"):
+        con = db.get_db()
+        check(con.execute("SELECT academy FROM staff_log WHERE endpoint='staff_setup'").fetchone()["academy"] == "amman",
+              "setup logged under the account's academy")
+        con.close()
     _signin("rana", "Fresh-pass-1")
 
     old = token(post(admin, "/staff/link", {**base, "id": row("rana")["id"], "active": "1"}))
@@ -354,4 +363,21 @@ def gate_links():
     return "GATE_LINKS_OK"
 
 
-main({"links": gate_links, "wolfie": gate_wolfie, "matrix": gate_matrix, "money": gate_money_and_academy, "trials": gate_trials, "accounts": gate_accounts})
+def gate_wolvesonly():
+    """Finance and players accounts made for Wolves have no way into Amman; only owners and trials cross."""
+    _seed()
+    for kind in ("finance", "players"):
+        _account(kind)
+        c = _signin(kind)
+        post(c, "/staff/switch/amman")
+        for r in (get(c, "/staff/trials"), get(c, "/intake/groups?academy=amman"),
+                  post(c, "/intake/add", {"academy": "amman", "kind": "trial", "first_name": "A", "middle_name": "B",
+                                          "last_name": "C", "phone": "0790000000"})):
+            check(r.status_code in (302, 403, 404) and AMMAN_KID not in r.get_data(as_text=True),
+                  f"{kind} reached Amman: {r.status_code}")
+        page = get(c, "/players").get_data(as_text=True)
+        check(WOLVES_KID in page and AMMAN_KID not in page, f"{kind} stays in Wolves")
+    return "GATE_WOLVESONLY_OK"
+
+
+main({"wolvesonly": gate_wolvesonly, "links": gate_links, "wolfie": gate_wolfie, "matrix": gate_matrix, "money": gate_money_and_academy, "trials": gate_trials, "accounts": gate_accounts})
