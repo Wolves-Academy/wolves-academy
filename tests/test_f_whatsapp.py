@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import json
 import re
+from datetime import date, timedelta
 from harness import *
 import feat_whatsapp as wa
 
@@ -210,6 +211,9 @@ def gate_signup():
     j = r.get_json()
     check(j["ok"] and j["last4"] == "WXYZ" and "EAAB1234" not in r.get_data(as_text=True), "signup stores, shows last4 only")
     check(any("222/subscribed_apps" in u for _, u in calls), "subscribed app")
+    check(j["registered"] is None and not any("/register" in u for _, u in calls), "no PIN, no register call")
+    j = post(c, "/whatsapp/signup", {"code": "abc", "phone_number_id": "111", "waba_id": "222", "pin": "123456"}).get_json()
+    check(j["registered"] and any("111/register" in u for _, u in calls), "number registered with PIN")
     page = get(c, "/whatsapp").get_data(as_text=True)
     check("WXYZ" in page, "last4 shown")
     check("EAAB1234secret" not in page, "token never in page")
@@ -236,6 +240,117 @@ def gate_isolation():
     return "GATE_ISOLATION_OK"
 
 
+def add_group(name, days, time="5:00"):
+    with db.use_academy("wolves"):
+        con = db.get_db()
+        con.execute("INSERT INTO groups (name_ar,name_en,slots) VALUES (?,?,?)",
+                    (name, name, json.dumps([{"day": d, "time": time} for d in days])))
+        gid = con.execute("SELECT MAX(id) m FROM groups").fetchone()["m"]
+        con.commit()
+        con.close()
+    return gid
+
+
+def add(gid, name, **kw):
+    with db.use_academy("wolves"):
+        con = db.get_db(); new_player(con, name, gid=gid, **kw); con.close()
+
+
+def rows(sql, *a):
+    with db.use_academy("wolves"):
+        con = db.get_db(); out = con.execute(sql, a).fetchall(); con.close()
+    return out
+
+
+def tokens_of(r):
+    return re.findall(r'name="confirm" value="([^"]+)"', r.get_data(as_text=True))
+
+
+def gate_remind():
+    tomorrow = date.today() + timedelta(days=1)
+    day = db.WEEKDAY_NAMES[tomorrow.weekday()]
+    other = db.WEEKDAY_NAMES[(tomorrow.weekday() + 1) % 7]
+    gid, off = add_group("Tomorrow", [day], "6:15"), add_group("NotTomorrow", [other])
+    add(gid, "Ali", guardian_phone="0791111111")
+    add(off, "Zed", guardian_phone="0796666666")
+    add(gid, "OtherDay", guardian_phone="0797777777", slots=f"{gid}:{other}")
+    c = login("wolves")
+    page = get(c, "/groups").get_data(as_text=True)
+    check(f"/whatsapp/remind/{gid}" in page, "wolves admin has the group icon")
+    check("/whatsapp/remind/" not in get(login("amman"), "/groups").get_data(as_text=True), "amman has no icon")
+    check(get(login("amman"), f"/whatsapp/remind/{gid}").status_code == 404, "amman remind 404")
+    r = get(c, f"/whatsapp/remind/{off}")
+    check(r.status_code == 200 and not tokens_of(r) and "no session tomorrow" in r.get_data(as_text=True), "nothing to send")
+    r = get(c, f"/whatsapp/remind/{gid}")
+    html = r.get_data(as_text=True)
+    check("6:15" in html and "Send 1 messages" in html and "OtherDay" not in html, "tomorrow's time, only who trains")
+    tok, tok2 = tokens_of(r)[0], tokens_of(get(c, f"/whatsapp/remind/{gid}"))[0]
+    form = {"group_id": gid, "template": "training_reminder"}
+    check(post(c, "/whatsapp/send", {**form, "confirm": tok}).status_code == 302, "sends")
+    check(post(c, "/whatsapp/send", {**form, "confirm": tok2}).status_code == 409, "same group+template+date refused")
+    r = get(c, f"/whatsapp/remind/{gid}")
+    check(not tokens_of(r) and "Already sent" in r.get_data(as_text=True), "preview says already sent")
+    # race: the check passes for both, the unique index lets only one row in
+    real, wa.already_sent = wa.already_sent, lambda con, key: False
+    tok3 = tokens_of(get(c, f"/whatsapp/remind/{gid}"))[0]
+    check(post(c, "/whatsapp/send", {**form, "confirm": tok3}).status_code == 409, "index blocks a race")
+    wa.already_sent = real
+    check(len(rows("SELECT id FROM wa_sends")) == 1, "one send row")
+    # every attempt failed -> retry allowed
+    with db.use_academy("wolves"):
+        con = db.get_db(); con.execute("UPDATE wa_send_items SET status='failed'"); con.commit(); con.close()
+    tok = tokens_of(get(c, f"/whatsapp/remind/{gid}"))[0]
+    check(post(c, "/whatsapp/send", {**form, "confirm": tok}).status_code == 302, "retry after total failure")
+    # cancelled session
+    with db.use_academy("wolves"):
+        st = db.get_settings(); st["closed_days"] = [{"date": tomorrow.isoformat(), "group_id": gid}]; db.save_settings(st)
+    check(not tokens_of(get(c, f"/whatsapp/remind/{gid}")), "cancelled session: nothing to send")
+    # notice needs its text, which is bound to the confirm token
+    nf = {"group_id": off, "template": "academy_notice"}
+    check(not tokens_of(post(c, "/whatsapp/preview", nf)), "notice without text")
+    tok = tokens_of(post(c, "/whatsapp/preview", {**nf, "details": "Cup on Friday"}))[0]
+    check(post(c, "/whatsapp/send", {**nf, "details": "changed", "confirm": tok}).status_code == 400, "text bound")
+    check(post(c, "/whatsapp/send", {**nf, "details": "Cup on Friday", "confirm": tok}).status_code == 302, "notice sends")
+    return "GATE_REMIND_OK"
+
+
+def gate_contact():
+    gid = add_group("G", ["Saturday"])
+    two = dict(guardian_phone="0791000001", parent2_phone="0791000002", phone="0791000003")
+    add(gid, "P", **two)
+
+    def got(**kw):
+        with db.use_academy("wolves"):
+            con = db.get_db()
+            v = dict(contact_pref="", father_no_contact=0, mother_no_contact=0, **two)
+            v.update(kw)
+            con.execute(f"UPDATE players SET {', '.join(k + '=?' for k in v)}", tuple(v.values()))
+            con.commit()
+            send, skipped = wa.recipients(con, gid)
+            con.close()
+        return [r["phone"][-1] for r in send], [s["reason"] for s in skipped]
+    check(got()[0] == ["1"], "default father")
+    check(got(guardian_phone="")[0] == ["2"], "default falls to mother")
+    check(got(contact_pref="mother")[0] == ["2"] and got(contact_pref="player")[0] == ["3"], "mother / player")
+    check(got(contact_pref="both")[0] == ["1", "2"], "both")
+    check(got(contact_pref="both", father_no_contact=1)[0] == ["2"], "no-contact beats both")
+    check(got(contact_pref="father", father_no_contact=1) == ([], ["do_not_contact"]), "father refused")
+    check(got(contact_pref="both", parent2_phone="0791000001")[0] == ["1"], "one copy per number")
+    add(gid, "Q", guardian_phone="0791000009", parent2_phone="0791000001")
+    check(got(contact_pref="", father_no_contact=1, guardian_phone="0791000001", parent2_phone="")[0] == [], "blocked for siblings too")
+    # player form saves the three fields
+    c = login("wolves")
+    pid = rows("SELECT id FROM players WHERE full_name='P'")[0]["id"]
+    check('name="contact_pref"' in get(c, f"/players/{pid}/edit").get_data(as_text=True), "fields on the form")
+    with db.use_academy("wolves"):
+        con = db.get_db(); wa.save_contact(con, pid, {"contact_pref": "both", "mother_no_contact": "1"}); con.close()
+    p = rows("SELECT * FROM players WHERE id=?", pid)[0]
+    check((p["contact_pref"], p["father_no_contact"], p["mother_no_contact"]) == ("both", 0, 1), "saved")
+    check('name="contact_pref"' not in get(login("amman"), "/players/new").get_data(as_text=True), "amman form unchanged")
+    return "GATE_CONTACT_OK"
+
+
 if __name__ == "__main__":
     main({"academy": gate_academy, "cost": gate_cost, "confirm": gate_confirm, "rules": gate_rules,
-          "failure": gate_failure, "webhook": gate_webhook, "signup": gate_signup, "isolation": gate_isolation})
+          "failure": gate_failure, "webhook": gate_webhook, "signup": gate_signup, "isolation": gate_isolation,
+          "remind": gate_remind, "contact": gate_contact})

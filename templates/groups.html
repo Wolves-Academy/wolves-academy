@@ -63,6 +63,8 @@
             <div class="sub num mt-0.5">{{ glabel[g.id] or t('w_grp_academy_days') }} · {{ t('mixed') if g.gender=='mixed' else (t('males') if g.gender=='M' else t('females')) }} · {{ g.min_age }}-{{ g.max_age }}</div>
           </div>
           <span class="end">
+            {% if wa_enabled and role == 'admin' %}<a href="/whatsapp/remind/{{ g.id }}" class="btn btn-line btn-sm btn-icon" onclick="event.stopPropagation()"
+               title="{{ t('wa_remind') }}" aria-label="{{ t('wa_remind') }}">{{ icon('send','w-4 h-4') }}</a>{% endif %}
             {% if g.wa_link %}<a href="{{ g.wa_link }}" target="_blank" rel="noopener" class="btn btn-wa btn-sm btn-icon" onclick="event.stopPropagation()"
                title="{{ t('w_grp_wa_open') }}" aria-label="{{ t('w_grp_wa_open') }}">{{ icon('whatsapp','w-4 h-4') }}</a>{% endif %}
             <a href="/players?group={{ g.id }}" class="da-tab" data-count="{{ g.player_count }}" onclick="event.stopPropagation()">{{ t('players_in_group', n=g.player_count) }}</a>

@@ -4,6 +4,8 @@
 {% block content %}
 <div class="stack max-w-[820px]">
   <h1 class="h-page">{{ t('wa_preview_title') }}</h1>
+  {% if problem %}<div class="sheet px-4 py-3 font-semibold" role="status">{{ t('wa_p_' ~ problem) }}</div>
+  {% elif dup %}<div class="sheet px-4 py-3 text-warn font-semibold" role="status">{{ t('wa_dup') }}</div>{% endif %}
   <section class="sheet">
     <div class="sheet-hd"><h2 class="h-sec">{{ g.name_ar if lang == 'ar' else (g.name_en or g.name_ar) }} · {{ tpl.name }}</h2><span class="tag tag-acc">{{ t('wa_cat_' ~ tpl.category) }}</span></div>
     <div class="sheet-bd grid grid-cols-3 gap-3">
@@ -17,11 +19,11 @@
       {% if token %}
       <form method="post" action="/whatsapp/send">
         <input type="hidden" name="group_id" value="{{ g.id }}"><input type="hidden" name="template" value="{{ tpl.name }}">
-        <input type="hidden" name="confirm" value="{{ token }}">
-        <button class="btn btn-ink btn-sm">{{ icon('send','w-4 h-4') }}{{ t('wa_confirm') }}</button>
+        <input type="hidden" name="confirm" value="{{ token }}"><input type="hidden" name="details" value="{{ details }}">
+        <button class="btn btn-ink btn-sm">{{ icon('send','w-4 h-4') }}{{ t('wa_send_n', n=send|length) }}</button>
       </form>
       {% elif capped %}<span class="text-bad">{{ t('wa_capped', n=max_n) }}</span>
-      {% else %}<span class="sub">{{ t('wa_none_to_send') }}</span>{% endif %}
+      {% elif not problem and not dup %}<span class="sub">{{ t('wa_none_to_send') }}</span>{% endif %}
       <a href="/whatsapp" class="btn btn-line btn-sm">{{ t('wa_back') }}</a>
     </div>
   </section>
