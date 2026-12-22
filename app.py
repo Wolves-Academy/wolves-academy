@@ -798,6 +798,7 @@ def player_form(pid=None):
                 con.commit()
                 if db.academy_info()["model"] == "private":
                     __import__("feat_wolves_ops").save_form_fields(con, pid, f)
+                __import__("feat_whatsapp").save_contact(con, pid, f)
                 if new_status == "frozen" and old_status != "frozen":
                     db.freeze_player(con, pid)
                 elif old_status == "frozen" and new_status != "frozen":
@@ -812,6 +813,7 @@ def player_form(pid=None):
             new_id = cur.lastrowid
             if db.academy_info()["model"] == "private":
                 __import__("feat_wolves_ops").save_form_fields(con, new_id, f)
+            __import__("feat_whatsapp").save_contact(con, new_id, f)
             if new_status == "frozen":
                 db.freeze_player(con, new_id)
             # a new player normally means they just paid, start their subscription

@@ -18,6 +18,8 @@
       <div class="sub">{{ t('wa_token_last4') }}: <span class="num" dir="ltr">{{ last4 }}</span></div>
       {% else %}<div class="sub">{{ t('wa_mode_note') }}</div>{% endif %}
       {% if app_id and es_config %}
+      <label class="field max-w-[220px]"><span class="label">{{ t('wa_pin') }}</span>
+        <input id="waPin" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="off" class="inp inp-sm num" dir="ltr"></label>
       <div><button type="button" class="btn btn-ink btn-sm" id="waConnect">{{ icon('whatsapp','w-4 h-4') }}{{ t('wa_connect') }}</button>
         <span class="sub" id="waMsg" role="status"></span></div>
       {% else %}<div class="sub">{{ t('wa_connect_missing') }}</div>{% endif %}
@@ -54,6 +56,8 @@
         <select name="group_id" class="inp">{% for g in groups %}<option value="{{ g.id }}">{{ g.name_ar if lang == 'ar' else (g.name_en or g.name_ar) }}</option>{% endfor %}</select></label>
       <label class="field"><span class="label">{{ t('wa_template') }}</span>
         <select name="template" class="inp">{% for tp in tpls %}<option value="{{ tp.name }}">{{ tp.name }} ({{ t('wa_cat_' ~ tp.category) }})</option>{% endfor %}</select></label>
+      <label class="field"><span class="label">{{ t('wa_details') }}</span>
+        <textarea name="details" rows="2" maxlength="500" class="inp"></textarea></label>
       <button class="btn btn-ink btn-sm justify-self-start">{{ icon('send','w-4 h-4') }}{{ t('wa_see_cost') }}</button>
     </form>
     {% else %}<div class="empty">{{ t('wa_no_templates') }}</div>{% endif %}
@@ -76,16 +80,17 @@
   var ids = {};
   window.fbAsyncInit = function(){ FB.init({appId: {{ app_id|tojson }}, autoLogAppEvents: true, xfbml: false, version: {{ graph_version|tojson }}}); };
   window.addEventListener('message', function(e){
-    if (!/facebook\.com$/.test(new URL(e.origin).hostname)) return;
+    if (!/(^|\.)facebook\.com$/.test(new URL(e.origin).hostname)) return;
     try { var d = JSON.parse(e.data); if (d.type === 'WA_EMBEDDED_SIGNUP' && d.event === 'FINISH') ids = d.data; } catch(x) {}
   });
   document.getElementById('waConnect').onclick = function(){
     FB.login(function(r){
       if (!r.authResponse || !r.authResponse.code) return;
-      var f = new URLSearchParams({code: r.authResponse.code, phone_number_id: ids.phone_number_id || '', waba_id: ids.waba_id || ''});
+      var f = new URLSearchParams({code: r.authResponse.code, phone_number_id: ids.phone_number_id || '', waba_id: ids.waba_id || '', pin: document.getElementById('waPin').value.trim()});
       fetch('/whatsapp/signup', {method: 'POST', body: f}).then(function(x){ return x.json(); }).then(function(j){
-        document.getElementById('waMsg').textContent = j.ok ? {{ t('wa_connected_ok')|tojson }} : {{ t('wa_connect_fail')|tojson }};
-        if (j.ok) setTimeout(function(){ location.reload(); }, 800);
+        var partial = j.ok && (!j.subscribed || j.registered === false);
+        document.getElementById('waMsg').textContent = !j.ok ? {{ t('wa_connect_fail')|tojson }} : partial ? {{ t('wa_connect_partial')|tojson }} : {{ t('wa_connected_ok')|tojson }};
+        if (j.ok && !partial) setTimeout(function(){ location.reload(); }, 800);
       });
     }, {config_id: {{ es_config|tojson }}, response_type: 'code', override_default_response_type: true, extras: {setup: {}, sessionInfoVersion: '3'}});
   };
