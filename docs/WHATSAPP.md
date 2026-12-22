@@ -30,7 +30,7 @@ On Groups (Wolves, admin) the send icon opens `/whatsapp/remind/<group>`: previe
 
 ## Who receives
 Each send is to **Parents** (default) or **Players**, chosen on the preview and recorded in history (`wa_sends.audience`). Players = the player's own number (`phone`) only; no number or a number marked "don't contact" is skipped. Parents = each player's receiving parent, set on the profile:
-`players.contact_pref`: empty = father (`guardian_phone`), else mother (`parent2_phone`); `father`, `mother`, `both`, `player` (`phone`). `father_no_contact` / `mother_no_contact` win over the preference, for that number on any sibling. The player's own number is used only for a Players send, or when the profile already says `player`. One copy per number per send.
+`players.contact_pref`: empty = father (`guardian_phone`), else mother (`parent2_phone`); `father`, `mother`, `both`, `player` (`phone`). `father_no_contact` / `mother_no_contact` and opt-out win over the preference and the Parents/Players choice: the blocked numbers are collected from every player (any group or status), so a sibling never brings one back. Opt-out blocks all of that player's numbers. The player's own number is used only for a Players send, or when the profile already says `player`. One copy per number per send.
 
 ## Duplicate protection
 `wa_sends.dedupe_key` (unique) = group + template + date + audience (tomorrow for the reminder, today otherwise; templates with `details` also include the text). A repeat is refused unless every message of the earlier attempt failed. A send interrupted mid-way keeps its `queued` rows and stays blocked, since delivery is unknown.

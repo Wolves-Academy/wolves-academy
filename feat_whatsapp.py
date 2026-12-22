@@ -209,16 +209,29 @@ def find_template(name):
     return next((t for t in templates() if t.get("name") == name), None)
 
 
-def contact_numbers(p, audience="parents"):
-    """-> (numbers this send asks for, numbers marked "don't contact")."""
-    father, mother = to_e164(p["guardian_phone"]), to_e164(p["parent2_phone"])
-    blocked = {n for n, no in ((father, p["father_no_contact"]), (mother, p["mother_no_contact"])) if no and n}
-    father = None if p["father_no_contact"] else father
-    mother = None if p["mother_no_contact"] else mother
+def blocked_numbers(con):
+    """Numbers nobody may message, from EVERY player (any group or status): a sibling's record never brings
+    one back. Opt-out covers all of that player's numbers, a "don't contact" flag that parent's number."""
+    out = set()
+    for p in con.execute("SELECT guardian_phone, parent2_phone, phone, wa_opt_out, father_no_contact, mother_no_contact "
+                         "FROM players WHERE wa_opt_out=1 OR father_no_contact=1 OR mother_no_contact=1").fetchall():
+        for col, flag in (("guardian_phone", "father_no_contact"), ("parent2_phone", "mother_no_contact"), ("phone", None)):
+            if p["wa_opt_out"] or (flag and p[flag]):
+                out.add(to_e164(p[col]))
+    out.discard(None)
+    return out
+
+
+def contact_numbers(p, blocked, audience="parents"):
+    """-> (numbers to message for this player, True if none is left because someone said not to)."""
+    father, mother, own = (to_e164(p[k]) for k in ("guardian_phone", "parent2_phone", "phone"))
     pref = "player" if audience == "players" else p["contact_pref"] or ""
+    asked = {"father": [father], "mother": [mother], "both": [father, mother], "player": [own]}.get(pref, [father, mother])
+    father, mother, own = (None if n in blocked else n for n in (father, mother, own))
     want = {"father": [father], "mother": [mother], "both": [father, mother],
-            "player": [to_e164(p["phone"])]}.get(pref, [father or mother])
-    return [n for n in dict.fromkeys(want) if n], blocked
+            "player": [own]}.get(pref, [father or mother])
+    phones = [n for n in dict.fromkeys(want) if n]
+    return phones, not phones and any(asked)
 
 
 def recipients(con, gid, on=None, audience="parents"):
@@ -227,28 +240,19 @@ def recipients(con, gid, on=None, audience="parents"):
     g = con.execute("SELECT * FROM groups WHERE id=?", (gid,)).fetchone()
     if not g:
         return [], []
-    members = []
+    blocked = blocked_numbers(con)
+    by_phone, skipped = {}, []
     for p in con.execute("SELECT * FROM players WHERE status='active' ORDER BY full_name").fetchall():
         if int(gid) not in db.player_group_ids(p):
             continue
         if on and (not {f"{gid}:*", f"{gid}:{db.WEEKDAY_NAMES[on.weekday()]}"} & set(db.player_tokens(p))
                    or db.frozen_on(con, p["id"], on)):
             continue
-        members.append((p, *contact_numbers(p, audience)))
-    # "don't contact" is about the number: a sibling's record must not bring it back
-    blocked = set().union(*(b for _, _, b in members)) if members else set()
-    by_phone, skipped = {}, []
-    for p, want, mine in members:
-        if p["wa_opt_out"]:
-            skipped.append({"id": p["id"], "name": p["full_name"], "reason": "opt_out"})
-            continue
-        phones = [n for n in want if n not in blocked]
+        phones, refused = ([], False) if p["wa_opt_out"] else contact_numbers(p, blocked, audience)
         if not phones:
-            pref = "player" if audience == "players" else p["contact_pref"] or ""
-            refused = (want or (p["father_no_contact"] and pref in ("", "father", "both"))
-                       or (p["mother_no_contact"] and pref in ("", "mother", "both")))
             skipped.append({"id": p["id"], "name": p["full_name"],
-                            "reason": "do_not_contact" if refused else "no_valid_number"})
+                            "reason": "opt_out" if p["wa_opt_out"] else
+                            "do_not_contact" if refused else "no_valid_number"})
             continue
         if all(n in by_phone for n in phones):
             skipped.append({"id": p["id"], "name": p["full_name"], "reason": "shared_number"})

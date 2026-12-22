@@ -382,7 +382,26 @@ def gate_audience():
     return "GATE_AUDIENCE_OK"
 
 
+def gate_blocked():
+    gid, other = add_group("B1", ["Saturday"]), add_group("B2", ["Sunday"])
+    # flagged / opted-out records sit in another group, frozen or left; group gid has the siblings
+    add(other, "F", guardian_phone="0791000001", father_no_contact=1)
+    add(gid, "M", status="frozen", parent2_phone="0791000002", mother_no_contact=1)
+    add(other, "O", guardian_phone="0791000003", phone="0791000004", wa_opt_out=1)
+    add(other, "L", status="left", guardian_phone="0791000005", wa_opt_out=1)
+    add(gid, "Sib1", guardian_phone="0791000001", phone="0791000002")
+    add(gid, "Sib2", guardian_phone="0791000003", phone="0791000001")
+    add(gid, "Sib3", guardian_phone="0791000005", phone="0791000004")
+    add(gid, "Fallback", guardian_phone="0791000001", parent2_phone="0791000009", phone="0791000003")
+    for audience, want in (("parents", ["962791000009"]), ("players", [])):
+        with db.use_academy("wolves"):
+            con = db.get_db(); send, skipped = wa.recipients(con, gid, audience=audience); con.close()
+        check([r["phone"] for r in send] == want, f"{audience}: blocked numbers never messaged: {send}")
+        check({s["reason"] for s in skipped} == {"do_not_contact"}, f"{audience}: reasons {skipped}")
+    return "GATE_BLOCKED_OK"
+
+
 if __name__ == "__main__":
     main({"academy": gate_academy, "cost": gate_cost, "confirm": gate_confirm, "rules": gate_rules,
           "failure": gate_failure, "webhook": gate_webhook, "signup": gate_signup, "isolation": gate_isolation,
-          "remind": gate_remind, "contact": gate_contact, "audience": gate_audience})
+          "remind": gate_remind, "contact": gate_contact, "audience": gate_audience, "blocked": gate_blocked})
