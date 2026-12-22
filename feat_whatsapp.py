@@ -489,6 +489,8 @@ def register(app):
             con.commit()
         finally:
             con.close()
+        import feat_staff
+        feat_staff.note(f"WhatsApp {tpl['name']} to {g['name_en'] or g['name_ar']}: {sent} sent, {failed} failed")
         return redirect(url_for("wa_history_one", sid=sid))
 
     @app.route("/whatsapp/history")
