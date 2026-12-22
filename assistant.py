@@ -86,6 +86,9 @@ def _denied(ar):
 
 # (words, endpoint that must be allowed, answer en, answer ar, page, button en, button ar); first match wins
 HOWTO = [
+    (("group", "مجموعه", "كروب", "جروب"), ("player", "لاعب"), "player_form",
+     "Open the player, press Edit, pick the group, Save.", "افتح اللاعب، اضغط تعديل، اختار المجموعة، واحفظ.",
+     "/players", "Players", "اللاعبين"),
     (("group", "مجموعه", "كروب", "جروب"), ("change", "move", "نقل", "غير", "انقل"), "player_form",
      "Open the player, press Edit, pick the new group, Save.", "افتح اللاعب، اضغط تعديل، اختار المجموعة، واحفظ.",
      "/players", "Players", "اللاعبين"),
@@ -184,8 +187,10 @@ def ask(con, raw, lang="en", can=lambda endpoint: True):
         return _reply((f"عندنا {len(groups)} مجموعة. اكتب اسم المجموعة لتفاصيلها." if ar
                        else f"There are {len(groups)} groups. Name one for its details."))
 
-    if _has(t, "how many", "number of", "count", "كم", "قديش", "عدد") \
-            and _has(t, "left", "quit", "out", "callback", "call back", "طلع", "ترك", "انسحب", "طالع"):
+    # a player word is required, and whole words only: "without", "sessions left" and money questions are not this
+    if _has(t, "how many", "number of", "count", "كم", "عدد") and _has(t, "player", "لاعب") \
+            and not _has(t, "session", "package", "حصص", "حصه", "اشتراك", "دخل", "مصاري") \
+            and re.search(r"\b(left|quit|out|callback|call back)\b|طلع|ترك|انسحب|طالع|معاوده", t):
         if not (players or money):
             return _denied(ar)
         st_ = "callback" if _has(t, "callback", "call back") else "left"

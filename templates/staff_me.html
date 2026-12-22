@@ -6,6 +6,7 @@
   <form method="post" class="sheet"><div class="sheet-bd grid gap-3">
     <div class="sub">{{ t('sf_username') }}: <b dir="ltr">{{ row.username }}</b> · {{ t('sf_kind_' ~ row.kind) }}</div>
     <label class="field"><span class="label">{{ t('sf_display') }}</span><input name="name" value="{{ row.name }}" maxlength="40" required class="inp"></label>
+    {% if error %}<div class="text-bad text-sm font-semibold" role="alert">{{ error }}</div>{% endif %}
     {% if saved %}<div class="text-ok text-sm font-semibold" role="status">{{ t('sf_saved') }}</div>{% endif %}
     <button class="btn btn-ink">{{ t('save') }}</button>
     <div class="sub">{{ t('sf_me_hint') }}</div>

@@ -42,7 +42,7 @@ ATTENDANCE = {"attendance_page", "api_attendance_list", "api_players_brief", "ap
 ALLOW = {
     # money in and out; reads players, never edits or deletes them
     "finance": {"finance_page", "payments_page", "payments_export", "receipt", "analytics_page", "reports_page",
-                "reports_export", "renewals_page", "players_page", "player_card", "api_renew", "api_renew_info",
+                "reports_export", "report_month", "report_weekly", "report_trials", "renewals_page", "players_page", "player_card", "api_renew", "api_renew_info",
                 "api_pay", "api_sub_preview", "payment_edit", "subscription_edit"},
     # players and groups; no money
     "players": ATTENDANCE | {"players_page", "player_card", "player_form", "api_suggest_group", "api_approve",
@@ -92,7 +92,27 @@ def can(endpoint):
     """For templates: may the person looking at this page use that endpoint?"""
     if session.get("staff_id"):
         return allowed(endpoint)
-    return endpoint != "staff_me"      # PIN admin and coach pages already decide by role; no personal account
+    return endpoint not in ("staff_me", "staff_trials")    # shared PIN: one academy, no personal account
+
+
+def _name_taken(name, own_id=None):
+    """A display name is what attendance and the log show, so it cannot be someone else's."""
+    low = name.casefold()
+    if low in ("admin", "intake", "الإدارة", "الادارة"):
+        return True
+    with _db() as con:
+        if any(r["name"].casefold() == low and r["id"] != own_id
+               for r in con.execute("SELECT id, name FROM staff").fetchall()):
+            return True
+    for slug in db.ACADEMIES:
+        with db.use_academy(slug):
+            con = db.get_db()
+            try:
+                if any((r["name"] or "").casefold() == low for r in con.execute("SELECT name FROM coaches").fetchall()):
+                    return True
+            finally:
+                con.close()
+    return False
 
 
 def sees_money():
@@ -212,16 +232,18 @@ def register(app):
         row = me()
         if not row:
             return redirect(url_for("staff_login"))
-        saved = False
+        saved, error = False, None
         if request.method == "POST":
             name = _clean_name(request.form.get("name"))
-            if name:
+            if name and _name_taken(name, row["id"]):
+                error = host.translate(host.current_lang(), "sf_err_name")
+            elif name:
                 with _db() as con:
                     con.execute("UPDATE staff SET name=? WHERE id=?", (name, row["id"]))
                     con.commit()
                 note(f"name: {row['name']} -> {name}")
                 row["name"], saved = name, True
-        return render_template("staff_me.html", row=row, saved=saved)
+        return render_template("staff_me.html", row=row, saved=saved, error=error), 400 if error else 200
 
     @app.route("/staff/switch/<academy>", methods=["POST"])
     def staff_switch(academy):
@@ -289,6 +311,8 @@ def register(app):
             abort(404)
         if not name or kind not in KINDS or academy not in db.ACADEMIES:
             err = "sf_err_fields"
+        elif (not old or name != old["name"]) and _name_taken(name, sid):
+            err = "sf_err_name"
         elif not old and not re.fullmatch(r"[a-z0-9._-]{3,30}", user):
             err = "sf_err_user"
         elif (not old or pw) and len(pw) < MIN_PASSWORD:
@@ -333,12 +357,15 @@ def register(app):
             rows = []
             if ids:
                 marks = ",".join("?" * len(ids))
+                # a PIN admin sees only what happened inside their academy, even if the account moved there later
+                only, extra = (" AND academy=?", [acad]) if who == "pin" else ("", [])
                 rows = [dict(r) for r in con.execute(
-                    f"SELECT * FROM staff_log WHERE staff_id IN ({marks}) ORDER BY id DESC LIMIT 300",
-                    ids).fetchall()]
+                    f"SELECT * FROM staff_log WHERE staff_id IN ({marks}){only} ORDER BY id DESC LIMIT 300",
+                    ids + extra).fetchall()]
+            only, extra = (" AND academy=?", [acad]) if who == "pin" else ("", [])
             counts = {r["staff_id"]: r["c"] for r in con.execute(
-                "SELECT staff_id, COUNT(*) c FROM staff_log WHERE at>? AND method<>'GET' GROUP BY staff_id",
-                (week,)).fetchall()}
+                f"SELECT staff_id, COUNT(*) c FROM staff_log WHERE at>? AND method<>'GET'{only} GROUP BY staff_id",
+                [week] + extra).fetchall()}
         names = {p["id"]: p["name"] for p in people}
         return render_template("staff_log.html", people=people, rows=rows, counts=counts, names=names, sid=sid,
                                local=_amman_time)

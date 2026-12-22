@@ -238,9 +238,25 @@ def gate_wolfie():
         con = db.get_db()
         check(con.execute("SELECT COUNT(*) c FROM groups WHERE name_en='Falcons'").fetchone()["c"] == 1, "one group")
         con.close()
+    for q in ("how many players are without a package", "how many players have 1 session left"):
+        r = c.post("/api/assistant", json={"q": q}, environ_base=REMOTE).get_json()
+        check("Players out" not in r["text"], f"wrong count answer for {q!r}: {r['text']}")
+    r = c.post("/api/assistant", json={"q": "how do i add a player to a group"}, environ_base=REMOTE).get_json()
+    check(r["links"][0]["href"] == "/players", "add player to group points at players")
+    _account("owner")
+    o = _signin("owner")
+    for slug in db.ACADEMIES:
+        check(o.get(f"/intake/groups?academy={slug}", environ_base=REMOTE).status_code == 200, f"owner intake {slug}")
     t = _signin("trials")
+    check('name="kind" value="trial"' in t.get("/intake", environ_base=REMOTE).get_data(as_text=True), "staff intake is trial only")
     r = t.post("/api/assistant", json={"q": WOLVES_KID}, environ_base=REMOTE).get_json()
     check(not r["rows"], "trials cannot look players up")
+    r = login("wolves").post("/api/assistant", json={"q": "how many trials"}, environ_base=REMOTE).get_json()
+    check("Amman" not in r["text"], f"PIN admin sees the other academy: {r['text']}")
+    p = _signin("players")
+    for bad in ("admin", "Owner"):
+        r = p.post("/staff/me", data={"name": bad}, environ_base=REMOTE)
+        check(r.status_code == 400, f"taken name {bad!r} -> {r.status_code}")
     return "GATE_WOLFIE_OK"
 
 

@@ -2772,6 +2772,11 @@ def _startup_error(e, retry=True):
 INTAKE_SOURCES = ("instagram", "friend", "school", "walk_in", "whatsapp", "other")
 
 
+def _one_academy_admin():
+    """The shared-PIN admin stays inside their academy; an owner's account reaches both."""
+    return current_role() == "admin" and not session.get("staff_id")
+
+
 @app.route("/intake")
 def intake_page():
     if current_role() not in ("intake", "admin", "staff"):    # staff reach here only if their role allows it
@@ -2785,7 +2790,7 @@ def intake_groups():
     if current_role() not in ("intake", "admin", "staff"):
         return jsonify({"error": "auth"}), 401
     slug = request.args.get("academy")
-    if slug not in db.ACADEMIES or (current_role() == "admin" and slug != db.current_academy()):
+    if slug not in db.ACADEMIES or (_one_academy_admin() and slug != db.current_academy()):
         return jsonify({"error": "academy"}), 400
     with db.use_academy(slug):
         con = db.get_db()
@@ -2806,7 +2811,7 @@ def intake_add():
         return jsonify({"error": "auth"}), 401
     f = request.form
     slug = f.get("academy")
-    if slug not in db.ACADEMIES or (current_role() == "admin" and slug != db.current_academy()):
+    if slug not in db.ACADEMIES or (_one_academy_admin() and slug != db.current_academy()):
         return jsonify({"error": "academy"}), 400      # an admin adds to their own academy only
     kind = "trial" if f.get("kind") == "trial" or current_role() == "staff" else "player"
     parts = _name3(f)

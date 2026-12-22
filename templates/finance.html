@@ -173,7 +173,7 @@
   <section class="sheet" id="coaches">
     <div class="sheet-hd"><h2 class="h-sec">{{ t('coaches_title') }}</h2>
       <span class="meta">{% if salaries_owed.total %}<span class="tag tag-warn num">{{ t('m_salaries_owed', n=money(salaries_owed.total)) }}</span>{% endif %}
-        <button type="button" class="btn btn-line btn-xs" onclick="openSheet('coachNew')">{{ icon('plus','w-3.5 h-3.5') }}{{ t('add_coach') }}</button></span></div>
+        {% if can('coaches_save') %}<button type="button" class="btn btn-line btn-xs" onclick="openSheet('coachNew')">{{ icon('plus','w-3.5 h-3.5') }}{{ t('add_coach') }}</button>{% endif %}</span></div>
     <div class="rows">
       {% for c in coaches %}
       {% set s = c.salary %}
@@ -196,8 +196,8 @@
                     class="btn btn-sm btn-icon {{ 'btn-ink' if c.present_today else 'btn-line' }}" title="{{ t('present_today_btn') }}" aria-label="{{ t('present_today_btn') }}">{{ icon('check','w-4 h-4') }}</button>
             {% endif %}
             {% if c.phone %}<a href="https://wa.me/{{ wa_num(c.phone) }}" target="_blank" rel="noopener" class="btn btn-line btn-sm btn-icon" aria-label="{{ t('whatsapp') }}">{{ icon('whatsapp','w-4 h-4') }}</a>{% endif %}
-            <button type="button" class="btn btn-line btn-sm btn-icon" onclick="openSheet('coachEdit{{ c.id }}')" aria-label="{{ t('edit') }}">{{ icon('edit','w-3.5 h-3.5') }}</button>
-            {% if s.left > 0 %}<button type="button" class="btn btn-ink btn-sm" onclick="openSheet('pay{{ c.id }}')">{{ t('m_pay') }}</button>{% endif %}
+            {% if can('coaches_save') %}<button type="button" class="btn btn-line btn-sm btn-icon" onclick="openSheet('coachEdit{{ c.id }}')" aria-label="{{ t('edit') }}">{{ icon('edit','w-3.5 h-3.5') }}</button>{% endif %}
+            {% if s.left > 0 and can('coach_pay') %}<button type="button" class="btn btn-ink btn-sm" onclick="openSheet('pay{{ c.id }}')">{{ t('m_pay') }}</button>{% endif %}
           </div>
         </div>
         {% for po in c.payouts %}
@@ -289,7 +289,7 @@
   <!-- expenses -->
   <section class="sheet" id="expenses">
     <div class="sheet-hd"><h2 class="h-sec">{{ t('expenses_title') }}</h2><span class="meta num">{{ money(fin.other) }} JD</span>
-      <button type="button" class="btn btn-ink btn-sm" onclick="openSheet('addExpense')">{{ icon('plus','w-4 h-4') }}{{ t('add_expense') }}</button></div>
+      {% if can('expense_save') %}<button type="button" class="btn btn-ink btn-sm" onclick="openSheet('addExpense')">{{ icon('plus','w-4 h-4') }}{{ t('add_expense') }}</button>{% endif %}</div>
 
     {% if breakdown %}
     <div class="sheet-bd grid gap-2">

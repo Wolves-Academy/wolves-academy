@@ -11,7 +11,7 @@
     <div class="row">
       <span class="min-w-0 flex-1"><b class="block truncate">{{ r.full_name }}</b>
         <span class="sub block truncate">{{ r.join_date }}{% if r.group %} · {{ r.group }}{% endif %}{% if r.source %} · {{ t('x_src_' ~ r.source) }}{% endif %}{% if r.referred_by_name %} · {{ r.referred_by_name }}{% endif %}</span>
-        <span class="sub num block" dir="ltr">{{ r.guardian_phone or r.phone }}</span></span>
+        {% set ph = r.guardian_phone or r.phone %}{% if ph %}<a class="sub num block text-accent font-bold" dir="ltr" href="tel:{{ ph }}">{{ ph }}</a>{% endif %}</span>
       <form method="post" action="/staff/trials/{{ slug }}/{{ r.id }}/decline" class="end" onsubmit='return confirm({{ t('sf_decline_q')|tojson }})'>
         <input type="hidden" name="_academy" value="{{ academy_slug }}"><button class="btn btn-line btn-xs">{{ t('sf_not_joining') }}</button></form>
     </div>

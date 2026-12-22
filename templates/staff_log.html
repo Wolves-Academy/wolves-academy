@@ -18,7 +18,7 @@
     {% for e in rows %}
     <div class="row" style="min-height:44px">
       <span class="sub num shrink-0" dir="ltr">{{ local(e.at) }}</span>
-      <span class="min-w-0 flex-1"><b>{{ names.get(e.staff_id, '') }}</b> <span class="sub">{{ e.academy }}</span>
+      <span class="min-w-0 flex-1"><b>{{ names.get(e.staff_id, '') }}</b> <span class="sub">{{ {'amman': 'عمّان', 'wolves': 'وولفز'}.get(e.academy, e.academy) if lang == 'ar' else e.academy|capitalize }}</span>
         <span class="block sub truncate" dir="ltr">{{ e.detail or (e.method ~ ' ' ~ e.path) }}</span></span>
       {% if e.status >= 400 %}<span class="end"><span class="tag tag-bad">{{ e.status }}</span></span>{% endif %}
     </div>
