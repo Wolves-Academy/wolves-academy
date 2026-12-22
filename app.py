@@ -783,7 +783,7 @@ def player_form(pid=None):
             old_status = player["status"] if player else None
             # freezing goes through freeze_player below so the freeze history stays right
             stored_status = old_status if new_status == "frozen" or old_status == "frozen" else new_status
-            vals = (full, first, middle, last, (f.get("school") or "").strip(),
+            vals = (full, first, middle, last, (f.get("school_new") or "").strip() or (f.get("school") or "").strip(),
                     f.get("birth_date") or "", f.get("gender") or "M",
                     (f.get("phone") or "").strip(), (f.get("guardian_name") or "").strip(), gphone,
                     (f.get("parent2_name") or "").strip(), mphone,

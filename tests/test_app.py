@@ -205,6 +205,16 @@ def gate_players():
     check("Zaid Khaled Haddad" in body and "Omar Khaled Haddad" not in body, "filter by school")
     body = a.get("/players?school=").get_data(as_text=True)
     check("Adam Khaled Haddad" in body and "Zaid Khaled Haddad" not in body, "filter: no school")
+    body = a.get("/players/new").get_data(as_text=True)
+    check('<select name="school"' in body and 'name="school_new"' in body and "<datalist id=\"schoolList\"" not in body,
+          "school is a visible dropdown")
+    a.post("/players/new", data={**base, "first_name": "Sami", "school": "Jubilee School", "school_new": " Bishop's Annex "})
+    c2 = db.get_db()
+    row = c2.execute("SELECT id, school FROM players WHERE first_name='Sami'").fetchone()
+    c2.close()
+    check(row and row["school"] == "Bishop's Annex", "typed school beats the dropdown")
+    body = a.get(f"/players/{row['id']}/edit").get_data(as_text=True)
+    check('<option value="Bishop&#39;s Annex" selected>' in body, "edit preselects the saved school")
     body = a.get("/players?sort=school").get_data(as_text=True)
     check(body.find("Al-Mafraq School") < body.find("Jubilee School"), "sorted by school")
     pid = p["id"]

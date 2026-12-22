@@ -27,8 +27,12 @@
         <div class="field"><span class="label">{{ t('birth_date') }}</span>
           {{ birth_picker('birth_date', val('birth_date')) }}</div>
         <label class="field"><span class="label">{{ t('wp_school') }}</span>
-          <input name="school" list="schoolList" value="{{ val('school') }}" class="inp" autocomplete="off" placeholder="{{ t('wp_school_ph') }}">
-          <datalist id="schoolList">{% for sc in schools %}<option value="{{ sc }}">{% endfor %}</datalist></label>
+          {# a real select: a datalist stays invisible until you type, and barely shows on phones #}
+          {% set cur = form.get('school') if form and form.get('school') is not none else ((player.school if player else '') or '') %}
+          <select name="school" class="inp"><option value="">-</option>
+            {% if cur and cur not in schools %}<option value="{{ cur }}" selected>{{ cur }}</option>{% endif %}
+            {% for sc in schools %}<option value="{{ sc }}" {% if sc == cur %}selected{% endif %}>{{ sc }}</option>{% endfor %}</select>
+          <input name="school_new" value="{{ (form.get('school_new') if form else '') or '' }}" class="inp mt-1" autocomplete="off" placeholder="{{ t('wp_school_ph') }}" aria-label="{{ t('wp_school_ph') }}"></label>
         {% if academy.model == 'private' %}{% set tid = (form.get('team_id') if form and form.get('team_id') is not none else (player.team_id if player else '')) %}
         <label class="field"><span class="label">{{ t('x_team') }}</span>
           <select name="team_id" class="inp"><option value="">-</option>
