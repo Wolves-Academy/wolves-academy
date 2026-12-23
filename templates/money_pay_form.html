@@ -8,18 +8,19 @@
   <div class="sheet" id="pInfo"><div class="sheet-bd grid gap-1">
     {% if balance > 0 %}<b class="text-lg">{{ t('mn_owes_now', n=money(balance)) }}</b>
     {% elif balance < 0 %}<b>{{ t('mn_credit', n=money(-balance)) }}</b>
-    {% else %}<b>{{ t('mn_nothing') }}</b>{% endif %}
+    {% elif not unpaid %}<b>{{ t('mn_nothing') }}</b>{% endif %}
     {% if sub %}<span class="sub">{{ t('mn_package', price=money(sub.price), n=sub.sessions_total, end=sub.expiry_date or '-') }}</span>{% endif %}
-    {% if unpaid %}<a class="sub text-accent" href="/players/{{ p.id }}">{{ t('mn_unpaid', n=unpaid) }}</a>{% endif %}
+    {% if unpaid %}<a class="sub text-accent" href="/players/{{ p.id }}#renew">{{ t('mn_unpaid', n=unpaid) }}</a>{% endif %}
   </div></div>
   <form id="payForm" class="sheet" novalidate><div class="sheet-bd grid gap-4">
     <label class="field"><span class="label">{{ t('mn_amount') }}</span>
       <input id="pAmount" type="number" step="0.001" min="0" inputmode="decimal" class="inp num" style="height:56px;font-size:20px" value="{{ '%g'|format(balance) if balance > 0 else '' }}"></label>
     <div class="field"><span class="label">{{ t('method') }}</span>
       <input type="hidden" id="pMethod" value="cash">
-      <div class="grid grid-cols-2 gap-2">
+      <div class="grid grid-cols-3 gap-2">
         <button type="button" class="btn btn-ink" style="height:48px" data-m="cash" aria-pressed="true">{{ t('cash') }}</button>
         <button type="button" class="btn btn-line" style="height:48px" data-m="cliq" aria-pressed="false">{{ t('cliq') }}</button>
+        <button type="button" class="btn btn-line" style="height:48px" data-m="other" aria-pressed="false">{{ t('other') }}</button>
       </div></div>
     <label class="field hidden" data-cliq-method="#pMethod" data-cliq-amount="#pAmount" data-fee-text="{{ t('cq_fee_text') }}" data-bad="{{ t('cq_bank_bad') }}">
       <span class="label">{{ t('cq_bank_amount') }}</span>

@@ -448,6 +448,19 @@ def gate_moneyhome():
             finally:
                 con.close()
 
+    form = get(c, f"/money/pay/{pid}").get_data(as_text=True)
+    check('data-m="other"' in form, "other method kept")
+    with db.use_academy("wolves"):
+        con = db.get_db()
+        kid = new_player(con, "No Package Kid")
+        con.execute("INSERT INTO attendance (player_id,session_date,status,unpaid) VALUES (?,?,'present',1)", (kid, iso(-1)))
+        con.commit()
+        con.close()
+    page = get(c, "/money/pay").get_data(as_text=True)
+    check(re.search(r'"id": %d, "name": "No Package Kid", "owes": 0, "renew": true' % kid, page)
+          or re.search(r'"id":%d[^}]*"owes":0[^}]*"renew":true' % kid, page), "no package is not an amount owed")
+    form = get(c, f"/money/pay/{kid}").get_data(as_text=True)
+    check(f'href="/players/{kid}#renew"' in form and "kept for this player" not in form, "sent to renew, not to pay")
     before = other()
     for bad in ({"amount": "0", "category": "water"}, {"amount": "x", "category": "water"},
                 {"amount": "5", "category": "nope"}):

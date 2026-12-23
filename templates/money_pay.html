@@ -9,7 +9,7 @@
 </div>
 {% endblock %}
 {% block scripts %}<script>
-const PEOPLE={{ people|tojson }}, OWES={{ t('mn_owes')|tojson }};
+const PEOPLE={{ people|tojson }}, OWES={{ t('mn_owes')|tojson }}, RENEW={{ t('mn_needs_renew')|tojson }};
 // Names are typed either way round: compare the spelling, then the consonants across Arabic and English.
 const norm=s=>s.toLowerCase().replace(/[\u064B-\u065F\u0640]/g,'').replace(/[أإآٱ]/g,'ا').replace(/ة/g,'ه').replace(/ى/g,'ي').replace(/ؤ/g,'و').replace(/ئ/g,'ي');
 const AR={'ب':'b','ت':'t','ث':'t','ج':'j','ح':'h','خ':'k','د':'d','ذ':'d','ر':'r','ز':'z','س':'s','ش':'s','ص':'s','ض':'d','ط':'t','ظ':'z','غ':'g','ف':'f','ق':'k','ك':'k','ل':'l','م':'m','ن':'n','ه':'h'};
@@ -21,11 +21,12 @@ PEOPLE.forEach(p=>{ p.n=norm(p.name); p.b=p.name.split(/\s+/).map(bones); });
 const hit=(p,w)=>p.n.includes(norm(w)) || (bones(w).length>1 && p.b.some(x=>x.startsWith(bones(w))));
 function show(){
   const words=document.getElementById('find').value.trim().split(/\s+/).filter(Boolean);
-  const list=(words.length ? PEOPLE.filter(p=>words.every(w=>hit(p,w))) : PEOPLE.filter(p=>p.owes>0)).slice(0,30);
+  const list=(words.length ? PEOPLE.filter(p=>words.every(w=>hit(p,w))) : PEOPLE.filter(p=>p.owes>0||p.renew)).slice(0,30);
   document.getElementById('found').replaceChildren(...list.map(p=>{
     const a=document.createElement('a'); a.className='row'; a.href='/money/pay/'+p.id; a.style.minHeight='56px';
     const n=document.createElement('span'); n.className='font-bold flex-1 min-w-0'; n.textContent=p.name; a.append(n);
     if(p.owes>0){ const o=document.createElement('span'); o.className='tag tag-warn num'; o.textContent=OWES.replace('{n}',p.owes); a.append(o); }
+    if(p.renew){ const r=document.createElement('span'); r.className='tag tag-warn'; r.textContent=RENEW; a.append(r); }
     return a; }));
   document.getElementById('found').classList.toggle('hidden',!list.length);
   document.getElementById('none').classList.toggle('hidden',!!list.length || !words.length);

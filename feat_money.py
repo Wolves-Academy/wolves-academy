@@ -33,12 +33,15 @@ def register(app):
     def money_pay():
         con = db.get_db()
         try:
-            owed = {r["id"]: r["total"] for r in db.money_owed(con)["rows"]}
-            people = [{"id": p["id"], "name": p["full_name"], "owes": owed.get(p["id"], 0)}
+            # owes = the package balance, the same figure the payment screen shows; visits without a package
+            # are not cleared by a payment, only by a renewal
+            rows = {r["id"]: r for r in db.money_owed(con)["rows"]}
+            people = [{"id": p["id"], "name": p["full_name"], "owes": rows.get(p["id"], {}).get("balance", 0),
+                       "renew": bool(rows.get(p["id"], {}).get("unpaid"))}
                       for p in con.execute("SELECT id, full_name FROM players WHERE status<>'pending'").fetchall()]
         finally:
             con.close()
-        people.sort(key=lambda r: (-r["owes"], r["name"]))
+        people.sort(key=lambda r: (-r["owes"], not r["renew"], r["name"]))
         return render_template("money_pay.html", people=people)
 
     @app.route("/money/pay/<int:pid>")
