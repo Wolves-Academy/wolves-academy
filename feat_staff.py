@@ -44,7 +44,7 @@ ATTENDANCE = {"attendance_page", "api_attendance_list", "api_players_brief", "ap
               "api_attendance_summary"}
 ALLOW = {
     # money in and out; reads players, never edits or deletes them
-    "finance": {"finance_page", "payments_page", "payments_export", "receipt", "analytics_page", "reports_page",
+    "finance": {"money_home", "money_pay", "money_pay_form", "money_expense", "finance_page", "payments_page", "payments_export", "receipt", "analytics_page", "reports_page",
                 "reports_export", "report_month", "report_weekly", "report_trials", "renewals_page", "players_page", "player_card", "api_renew", "api_renew_info",
                 "api_pay", "api_sub_preview", "payment_edit", "subscription_edit"},
     # players and groups; no money
@@ -66,7 +66,9 @@ PAGES = {
     "staff_save": ("Staff accounts", "حسابات الموظفين"), "staff_link": ("Setup link", "رابط إعداد"),
     "staff_log_page": ("Activity log", "سجل النشاط"), "staff_switch": ("Switched academy", "بدّل الأكاديمية"),
     "api_attendance_mark": ("Marked attendance", "سجّل حضور"), "api_attendance_mark_all": ("Marked attendance", "سجّل حضور"),
-    "api_pay": ("Recorded a payment", "سجّل دفعة"), "api_renew": ("Renewed", "جدّد اشتراك"),
+    "api_pay": ("Recorded a payment", "سجّل دفعة"), "money_home": ("Money", "المصاري"),
+    "money_pay": ("Record payment", "تسجيل دفعة"), "money_pay_form": ("Record payment", "تسجيل دفعة"),
+    "money_expense": ("Add expense", "إضافة مصروف"), "api_renew": ("Renewed", "جدّد اشتراك"),
 }
 
 
@@ -80,7 +82,7 @@ def what(entry, lang):
     return label[1 if lang == "ar" else 0]
 
 
-LANDING = {"finance": "finance_page", "players": "players_page", "trials": "staff_trials", "owner": "dashboard"}
+LANDING = {"finance": "money_home", "players": "players_page", "trials": "staff_trials", "owner": "dashboard"}
 
 
 def _migrate(con):

@@ -248,7 +248,7 @@
     <form method="post" action="/expenses/save" class="panel-bd grid grid-cols-2 gap-3">
       <label class="field"><span class="label">{{ t('expense_category') }}</span>
         <select name="category" class="inp">
-          {% for c in categories %}<option value="{{ c }}">{{ t('exp_cat_' ~ c) }}</option>{% endfor %}
+          {% for c in categories %}<option value="{{ c }}">{{ cat_name(c) }}</option>{% endfor %}
         </select></label>
       <label class="field"><span class="label">{{ t('expense_amount') }}</span>
         <input name="amount" type="number" step="0.5" min="0" required class="inp num"></label>
@@ -295,7 +295,7 @@
     <div class="sheet-bd grid gap-2">
       {% for b in breakdown %}
       <div class="flex items-center gap-3 text-[13px]">
-        <span class="w-28 shrink-0 truncate">{{ t('exp_cat_' ~ b.category) }}</span>
+        <span class="w-28 shrink-0 truncate">{{ cat_name(b.category) }}</span>
         <div class="bar flex-1"><i style="width: {{ b.share }}%"></i></div>
         <span class="num w-24 text-end shrink-0">{{ money(b.total) }} <span class="text-faint">{{ b.share }}%</span></span>
       </div>
@@ -321,10 +321,10 @@
       <details>
         <summary class="row">
           <div class="flex-1 min-w-0">
-            <div class="font-semibold truncate flex items-center gap-2">{{ e.note or t('exp_cat_' ~ (e.category or 'other')) }}
+            <div class="font-semibold truncate flex items-center gap-2">{{ e.note or cat_name(e.category) }}
               {% if e.kind == 1 %}<span class="tag tag-acc">{{ t('monthly_tag') }}</span>{% elif e.kind == 2 %}<span class="tag tag-acc">{{ t('m_per_session') }}</span>{% endif %}
               {% if e.end_date %}<span class="tag tag-mute">{{ t('m_stopped') }}</span>{% endif %}</div>
-            <div class="sub">{{ dmon(e.date, lang) }} · {{ t('exp_cat_' ~ (e.category or 'other')) }}
+            <div class="sub">{{ dmon(e.date, lang) }} · {{ cat_name(e.category) }}
               {% if e.kind == 2 %} · {{ e.sessions }} × {{ money(e.unit) }}{% elif e.qty and e.unit_price is not none %} · {{ e.qty|round(1)|replace('.0','') }} × {{ money(e.unit_price) }}{% endif %}</div>
           </div>
           <span class="num font-bold">−{{ money(e.amount) }}</span>
@@ -334,7 +334,7 @@
           <form method="post" action="/expenses/{{ e.id }}/edit" class="grid grid-cols-2 gap-3">
             <label class="field"><span class="label">{{ t('expense_category') }}</span>
               <select name="category" class="inp inp-sm">
-                {% for c in categories %}<option value="{{ c }}" {% if (e.category or 'other')==c %}selected{% endif %}>{{ t('exp_cat_' ~ c) }}</option>{% endfor %}
+                {% for c in categories %}<option value="{{ c }}" {% if (e.category or 'other')==c %}selected{% endif %}>{{ cat_name(c) }}</option>{% endfor %}
               </select></label>
             <label class="field"><span class="label">{{ t('expense_amount') }}</span>
               <input name="amount" type="number" step="0.5" min="0" value="{{ e.unit }}" class="inp inp-sm num"></label>

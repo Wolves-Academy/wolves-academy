@@ -2041,7 +2041,7 @@ AMMAN_SCHOOLS = [
 ]
 
 EXPENSE_CATEGORIES =["court_rent", "water", "equipment", "transport", "utilities",
-                      "maintenance", "referees", "marketing", "other"]
+                      "maintenance", "referees", "marketing", "salaries", "other"]
 
 @app.route("/finance")
 @require_role("admin")
@@ -2088,7 +2088,7 @@ def finance_page():
         months.insert(0, month)
     con.close()
     return render_template("finance.html", fin=fin, coaches=coaches, expenses=expenses,
-                           breakdown=breakdown, categories=EXPENSE_CATEGORIES,
+                           breakdown=breakdown, categories=all_expense_categories(st),
                            prev_month=prev_month, prev_count=prev_count,
                            month=month, months=months, today=today, projection=projection,
                            owed=owed, balance=balance, weekly=weekly, runway=runway,
@@ -2862,7 +2862,7 @@ def intake_add():
 
 # feature modules (each owns its routes, tables, strings and tests): see docs/PLAN_TWO_ACADEMIES.md
 FEATURES = ["feat_packages", "feat_renewals", "feat_cliq", "feat_wolves_ops", "feat_coach_portal",
-            "feat_whatsapp", "feat_reports", "feat_staff"]
+            "feat_whatsapp", "feat_reports", "feat_staff", "feat_money"]
 for _name in FEATURES:
     try:
         __import__(_name).register(app)

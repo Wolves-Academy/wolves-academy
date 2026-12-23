@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block title %}{{ t('mn_home') }}{% endblock %}
+{% block content %}
+<div class="stack max-w-[520px] mx-auto">
+  <h1 class="h-page">{{ t('mn_home') }}</h1>
+  {% if saved %}<div class="sheet px-4 py-3 text-ok font-semibold" role="status">{{ t('mn_saved_expense') }}</div>{% endif %}
+  <a class="btn btn-ink btn-block" style="height:104px;font-size:22px" href="/money/pay">{{ icon('wallet','w-6 h-6') }}{{ t('mn_pay') }}</a>
+  <a class="btn btn-line btn-block" style="height:104px;font-size:22px" href="/money/expense">{{ icon('plus','w-6 h-6') }}{{ t('mn_expense') }}</a>
+  <div class="sheet rows">
+    <a class="row" href="/renewals">{{ t('mn_who') }}</a>
+    <a class="row" href="/payments">{{ t('mn_payments') }}</a>
+    <a class="row" href="/finance">{{ t('mn_month') }}</a>
+  </div>
+</div>
+{% endblock %}

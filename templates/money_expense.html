@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% from "_ui.html" import money %}
+{% block title %}{{ t('mn_expense') }}{% endblock %}
+{% block content %}
+<div class="stack max-w-[460px] mx-auto">
+  <h1 class="h-page">{{ t('mn_expense') }}</h1>
+  <form method="post" action="/money/expense" class="sheet"><div class="sheet-bd grid gap-4">
+    <label class="field"><span class="label">{{ t('mn_amount') }}</span>
+      <input name="amount" type="number" step="0.001" min="0.001" required inputmode="decimal" value="{{ form.get('amount','') }}" class="inp num" style="height:56px;font-size:20px"></label>
+    <label class="field"><span class="label">{{ t('mn_category') }}</span>
+      <select name="category" class="inp" style="height:48px" required><option value="">{{ t('mn_choose') }}</option>
+        {% for c in categories %}<option value="{{ c }}" {% if form.get('category') == c %}selected{% endif %}>{{ cat_name(c) }}</option>{% endfor %}</select>
+      <span class="sub">{{ t('mn_salary_hint') }}</span></label>
+    <label class="field"><span class="label">{{ t('date') }}</span><input name="date" type="date" value="{{ form.get('date') or today }}" class="inp num"></label>
+    <label class="field"><span class="label">{{ t('mn_note') }}</span><input name="note" maxlength="200" value="{{ form.get('note','') }}" class="inp"></label>
+    {% if error %}<div class="text-bad text-sm font-bold" role="alert">{{ t(error) }}</div>{% endif %}
+    <button class="btn btn-ink btn-block" style="height:56px;font-size:18px">{{ t('save') }}</button>
+  </div></form>
+  {% if recent %}<div class="sheet rows">
+    <div class="row"><b>{{ t('mn_recent') }}</b></div>
+    {% for e in recent %}<div class="row"><span class="flex-1 min-w-0">{{ cat_name(e.category) }} <span class="sub">{{ e.note }}</span></span><span class="num font-bold">{{ money(e.amount) }} JD</span></div>{% endfor %}
+  </div>{% endif %}
+  {% if role == 'admin' %}<form method="post" action="/money/category" class="sheet"><div class="sheet-bd flex gap-2">
+    <input name="name" maxlength="30" required class="inp flex-1 min-w-0" placeholder="{{ t('mn_new_category') }}" aria-label="{{ t('mn_new_category') }}">
+    <button class="btn btn-line">{{ t('mn_add') }}</button></div></form>{% endif %}
+</div>
+{% endblock %}

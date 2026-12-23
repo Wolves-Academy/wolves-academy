@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% from "_ui.html" import money %}
+{% block title %}{{ t('mn_pay') }}{% endblock %}
+{% block content %}
+<div class="stack max-w-[460px] mx-auto">
+  <a class="tb-txt self-start" href="/money/pay">{{ t('mn_other_player') }}</a>
+  <h1 class="h-page">{{ p.full_name }}</h1>
+  <div class="sheet" id="pInfo"><div class="sheet-bd grid gap-1">
+    {% if balance > 0 %}<b class="text-lg">{{ t('mn_owes_now', n=money(balance)) }}</b>
+    {% elif balance < 0 %}<b>{{ t('mn_credit', n=money(-balance)) }}</b>
+    {% else %}<b>{{ t('mn_nothing') }}</b>{% endif %}
+    {% if sub %}<span class="sub">{{ t('mn_package', price=money(sub.price), n=sub.sessions_total, end=sub.expiry_date or '-') }}</span>{% endif %}
+    {% if unpaid %}<a class="sub text-accent" href="/players/{{ p.id }}">{{ t('mn_unpaid', n=unpaid) }}</a>{% endif %}
+  </div></div>
+  <form id="payForm" class="sheet" novalidate><div class="sheet-bd grid gap-4">
+    <label class="field"><span class="label">{{ t('mn_amount') }}</span>
+      <input id="pAmount" type="number" step="0.001" min="0" inputmode="decimal" class="inp num" style="height:56px;font-size:20px" value="{{ '%g'|format(balance) if balance > 0 else '' }}"></label>
+    <div class="field"><span class="label">{{ t('method') }}</span>
+      <input type="hidden" id="pMethod" value="cash">
+      <div class="grid grid-cols-2 gap-2">
+        <button type="button" class="btn btn-ink" style="height:48px" data-m="cash" aria-pressed="true">{{ t('cash') }}</button>
+        <button type="button" class="btn btn-line" style="height:48px" data-m="cliq" aria-pressed="false">{{ t('cliq') }}</button>
+      </div></div>
+    <label class="field hidden" data-cliq-method="#pMethod" data-cliq-amount="#pAmount" data-fee-text="{{ t('cq_fee_text') }}" data-bad="{{ t('cq_bank_bad') }}">
+      <span class="label">{{ t('cq_bank_amount') }}</span>
+      <input id="pBank" type="number" step="0.001" min="0" inputmode="decimal" class="inp num">
+      <span class="sub">{{ t('mn_cliq_hint') }}</span><span data-feeout class="sub num font-bold"></span></label>
+    <label class="field"><span class="label">{{ t('date') }}</span><input id="pDate" type="date" class="inp num" value="{{ today }}" max="{{ today }}"></label>
+    <label class="field"><span class="label">{{ t('mn_note') }}</span><input id="pNote" class="inp" maxlength="200"></label>
+    <div id="pMsg" class="text-sm font-bold" role="alert"></div>
+    <button id="pGo" class="btn btn-ink btn-block" style="height:56px;font-size:18px">{{ t('save') }}</button>
+  </div></form>
+  <div id="pDone" class="sheet hidden"><div class="sheet-bd grid gap-3" role="status">
+    <b class="text-ok text-lg" id="pDoneText"></b>
+    <a class="btn btn-ink btn-block" style="height:48px" href="/money/pay">{{ t('mn_next') }}</a>
+    <a class="btn btn-line btn-block" id="pReceipt" href="/payments">{{ t('mn_payments') }}</a>
+  </div></div>
+</div>
+{% endblock %}
+{% block scripts %}<script>
+(function(){
+  const $=i=>document.getElementById(i), form=$('payForm'), bank=$('pBank'); let typed=false;
+  const fill=()=>{ if(!typed) bank.value=$('pAmount').value; };
+  bank.addEventListener('input',()=>{ typed=true; });
+  $('pAmount').addEventListener('input',fill);
+  form.querySelectorAll('[data-m]').forEach(b=>b.addEventListener('click',()=>{
+    form.querySelectorAll('[data-m]').forEach(x=>{ const on=x===b; x.classList.toggle('btn-ink',on); x.classList.toggle('btn-line',!on); x.setAttribute('aria-pressed',on); });
+    $('pMethod').value=b.dataset.m; fill(); $('pMethod').dispatchEvent(new Event('change',{bubbles:true}));
+  }));
+  form.addEventListener('submit',async e=>{ e.preventDefault();
+    const amount=parseFloat($('pAmount').value), cliq=$('pMethod').value==='cliq', msg=$('pMsg'); msg.className='text-sm font-bold text-bad';
+    if(!(amount>0)){ msg.textContent={{ t('mn_err_amount')|tojson }}; $('pAmount').focus(); return; }
+    $('pGo').disabled=true; msg.textContent='';
+    try{
+      const r=await fetch('/api/players/{{ p.id }}/pay',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({amount,pay_date:$('pDate').value,method:$('pMethod').value,note:$('pNote').value,bank_amount:cliq?(bank.value||null):null})});
+      const d=await r.json();
+      if(!r.ok){ msg.textContent=d.error==='bank_amount'?{{ t('cq_bank_bad')|tojson }}:{{ t('assistant_err')|tojson }}; $('pGo').disabled=false; return; }
+      form.classList.add('hidden'); $('pInfo').classList.add('hidden'); $('pDone').classList.remove('hidden');
+      $('pDoneText').textContent={{ t('mn_done')|tojson }}.replace('{n}',amount).replace('{r}',d.receipt_no);
+    }catch(err){ msg.textContent={{ t('assistant_err')|tojson }}; $('pGo').disabled=false; }
+  });
+})();
+</script>{% endblock %}

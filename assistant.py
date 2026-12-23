@@ -86,6 +86,9 @@ def _denied(ar):
 
 # (words, endpoint that must be allowed, answer en, answer ar, page, button en, button ar); first match wins
 HOWTO = [
+    (("expense", "مصروف", "مصاريف"), ("add", "record", "new", "ضيف", "سجل"), "money_expense",
+     "Press Add expense, type the amount, choose the category, Save.", "اضغط إضافة مصروف، اكتب المبلغ، اختار النوع، واحفظ.",
+     "/money/expense", "Add expense", "إضافة مصروف"),
     (("group", "مجموعه", "كروب", "جروب"), ("player", "لاعب"), "player_form",
      "Open the player, press Edit, pick the group, Save.", "افتح اللاعب، اضغط تعديل، اختار المجموعة، واحفظ.",
      "/players", "Players", "اللاعبين"),
@@ -102,8 +105,8 @@ HOWTO = [
      "Open Attendance, pick the group and date, tap each player.", "افتح الحضور، اختار المجموعة والتاريخ، واضغط على كل لاعب.",
      "/attendance", "Attendance", "الحضور"),
     (("pay", "paid", "دفع", "دفعه", "قبض"), (), "api_pay",
-     "Open the player and press Record payment.", "افتح اللاعب واضغط تسجيل دفعة.",
-     "/renewals", "Who is due", "مين عليه تجديد"),
+     "Press Record payment, type the player's name, then the amount, Save.", "اضغط تسجيل دفعة، اكتب اسم اللاعب، بعدين المبلغ، واحفظ.",
+     "/money/pay", "Record payment", "تسجيل دفعة"),
     (("renew", "subscription", "package", "تجديد", "اشتراك"), (), "api_renew",
      "Open the player and press Renew.", "افتح اللاعب واضغط تجديد.", "/renewals", "Renewals", "التجديدات"),
     (("freeze", "تجميد", "جمد"), (), "api_freeze",

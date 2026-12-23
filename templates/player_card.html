@@ -86,7 +86,7 @@
       <!-- actions -->
       <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
         {% if sees_money() %}<button onclick="openSheet('renewSheet')" class="btn btn-ink">{{ icon('renew','w-4 h-4') }}{{ t('renew') }}</button>
-        <button onclick="openSheet('paySheet')" class="btn btn-line">{{ icon('wallet','w-4 h-4') }}{{ t('p_record_payment') }}</button>{% endif %}
+        <a href="/money/pay/{{ p.id }}" class="btn btn-line">{{ icon('wallet','w-4 h-4') }}{{ t('p_record_payment') }}</a>{% endif %}
         {% if not can('api_freeze') %}{% elif p.status == 'frozen' %}
         <button onclick="openSheet('unfreezeSheet')" class="btn btn-line">{{ icon('play','w-4 h-4') }}{{ t('unfreeze') }}</button>
         {% else %}
@@ -304,34 +304,6 @@
   </div>
 </div>
 
-<!-- payment sheet -->
-<div id="paySheet" class="ovl" role="dialog" aria-modal="true" aria-labelledby="payTitle">
-  <div class="panel">
-    <div class="panel-hd"><h3 id="payTitle">{{ t('p_record_payment') }}</h3>
-      <button onclick="closeSheet('paySheet')" class="btn btn-line btn-sm btn-icon ms-auto" aria-label="{{ t('close') }}">{{ icon('x','w-4 h-4') }}</button></div>
-    <div class="panel-bd grid gap-4">
-      <div class="sub">{% if balance > 0 %}{{ t('p_pay_hint_owes', n=money(balance)) }}{% else %}{{ t('p_pay_hint_none') }}{% endif %}</div>
-      <div class="grid grid-cols-2 gap-3">
-        <label class="field"><span class="label">{{ t('amount') }}</span>
-          <input id="pAmount" type="number" step="0.5" min="0" class="inp num" value="{{ balance if balance > 0 else '' }}"></label>
-        <label class="field"><span class="label">{{ t('p_pay_date') }}</span>
-          <input id="pDate" type="date" class="inp num" value="{{ today }}" max="{{ today }}"></label>
-        <label class="field"><span class="label">{{ t('method') }}</span>
-          <select id="pMethod" class="inp"><option value="cash">{{ t('cash') }}</option><option value="cliq">{{ t('cliq') }}</option><option value="other">{{ t('other') }}</option></select></label>
-        <label class="field hidden" data-cliq-method="#pMethod" data-cliq-amount="#pAmount" data-fee-text="{{ t('cq_fee_text') }}" data-bad="{{ t('cq_bank_bad') }}">
-        <span class="label">{{ t('cq_bank_amount') }}</span>
-        <input id="pBank" type="number" step="0.001" min="0" class="inp num" placeholder="{{ t('cq_bank_ph') }}">
-        <span data-feeout class="sub num"></span></label>
-        <label class="field"><span class="label">{{ t('note') }}</span><input id="pNote" class="inp"></label>
-      </div>
-      <div class="flex gap-2">
-        <button id="pGo" onclick="pay()" class="btn btn-ink flex-1">{{ t('p_save_payment') }}</button>
-        <button onclick="closeSheet('paySheet')" class="btn btn-line">{{ t('cancel') }}</button>
-      </div>
-    </div>
-  </div>
-</div>
-
 <!-- freeze / unfreeze sheet -->
 {% for kind in ['freeze', 'unfreeze'] %}
 <div id="{{ kind }}Sheet" class="ovl" role="dialog" aria-modal="true" aria-labelledby="{{ kind }}Title">
@@ -426,16 +398,6 @@ async function renew() {
     toast(d.receipt_no ? T.renewed + d.receipt_no : T.saved);
     setTimeout(() => location.replace(location.pathname), 900);
   } catch (e) { toast(T.err); $('rGo').disabled = false; }
-}
-async function pay() {
-  const amount = parseFloat($('pAmount').value);
-  if (!(amount > 0)) { toast(T.amount); return; }
-  $('pGo').disabled = true;
-  try {
-    const d = await post(`/api/players/${PID}/pay`, {amount, pay_date: $('pDate').value, method: $('pMethod').value, note: $('pNote').value, bank_amount: $('pBank').value || null});
-    closeSheet('paySheet'); toast(T.paid + d.receipt_no);
-    setTimeout(() => location.reload(), 900);
-  } catch (e) { toast(T.err); $('pGo').disabled = false; }
 }
 if (location.hash === '#renew') openSheet('renewSheet');
 </script>

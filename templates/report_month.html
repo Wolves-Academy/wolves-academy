@@ -124,7 +124,7 @@
           <div class="row" style="min-height:44px"><span class="flex-1">{{ t('w_cancelled') }}</span>
             <span class="sub">{% for d in rep.cancelled %}{{ dmon(d, lang) }}{{ ', ' if not loop.last }}{% else %}-{% endfor %}</span></div>
           {% for cat in rep.categories %}
-          <div class="row" style="min-height:44px"><span class="flex-1">{{ t('exp_cat_' ~ cat.category) }}</span><span class="num sub">{{ money(cat.total) }} JD · {{ cat.share }}%</span></div>
+          <div class="row" style="min-height:44px"><span class="flex-1">{{ cat_name(cat.category) }}</span><span class="num sub">{{ money(cat.total) }} JD · {{ cat.share }}%</span></div>
           {% endfor %}
         </div>
       </section>

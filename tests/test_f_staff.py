@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """Staff accounts: each role reaches only its own pages, money and the other academy never leak."""
 import re
+from datetime import date
 from pathlib import Path
 
 from harness import *
@@ -86,7 +87,7 @@ def gate_matrix():
 
 
 def _home(kind):
-    return {"finance": "/finance", "players": "/players", "trials": "/staff/trials"}[kind]
+    return {"finance": "/money", "players": "/players", "trials": "/staff/trials"}[kind]
 
 
 def gate_money_and_academy():
@@ -422,4 +423,44 @@ def gate_forms():
     return "GATE_FORMS_OK"
 
 
-main({"forms": gate_forms, "wolvesonly": gate_wolvesonly, "links": gate_links, "wolfie": gate_wolfie, "matrix": gate_matrix, "money": gate_money_and_academy, "trials": gate_trials, "accounts": gate_accounts})
+def gate_moneyhome():
+    """Finance: two buttons, one payment screen, expenses that reach the totals, Wolfie on every page."""
+    ids = _seed()
+    _account("finance")
+    _account("players")
+    c = _signin("finance")
+    check(get(c, "/").headers["Location"].endswith("/money"), "finance lands on the two buttons")
+    home = get(c, "/money").get_data(as_text=True)
+    check('href="/money/pay"' in home and 'href="/money/expense"' in home and "wolfie-fab" in home, "buttons and Wolfie")
+    check(WOLVES_KID in get(c, "/money/pay").get_data(as_text=True), "search knows the players")
+    pid = ids["wolves"][0]
+    form = get(c, f"/money/pay/{pid}").get_data(as_text=True)
+    check(WOLVES_KID in form and 'id="pBank"' in form, "payment screen")
+    r = c.post(f"/api/players/{pid}/pay", json={"amount": 20, "method": "cliq", "bank_amount": 19.8}, environ_base=REMOTE)
+    check(r.status_code == 200, f"payment saves ({r.status_code})")
+    month = date.today().strftime("%Y-%m")
+
+    def other():
+        with db.use_academy("wolves"):
+            con = db.get_db()
+            try:
+                return db.finance(con, month)["other"]
+            finally:
+                con.close()
+
+    before = other()
+    for bad in ({"amount": "0", "category": "water"}, {"amount": "x", "category": "water"},
+                {"amount": "5", "category": "nope"}):
+        check(post(c, "/money/expense", bad).status_code == 400, f"refused {bad}")
+    check(post(c, "/money/expense", {"amount": "7.5", "category": "water", "note": "x"}).status_code == 302, "expense saved")
+    check(round(other() - before, 2) == 7.5, f"expense is in the finance totals: {other() - before}")
+    check(post(c, "/money/category", {"name": "Referee food"}).status_code == 403, "only admins add categories")
+    admin = login("wolves")
+    check(post(admin, "/money/category", {"name": "Snacks"}).status_code == 302, "admin adds a category")
+    check("Snacks" in get(c, "/money/expense").get_data(as_text=True), "new category offered")
+    check(get(_signin("players"), "/money").status_code == 302, "players staff have no money screens")
+    check(f'href="/money/pay/{pid}"' in get(c, f"/players/{pid}").get_data(as_text=True), "profile uses the same screen")
+    return "GATE_MONEYHOME_OK"
+
+
+main({"moneyhome": gate_moneyhome, "forms": gate_forms, "wolvesonly": gate_wolvesonly, "links": gate_links, "wolfie": gate_wolfie, "matrix": gate_matrix, "money": gate_money_and_academy, "trials": gate_trials, "accounts": gate_accounts})

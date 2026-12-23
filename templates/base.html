@@ -317,7 +317,7 @@ form[action^="/coaches"],form[action^="/expenses"],form[action^="/salary"],secti
                 ('/finance','wallet',t('nav_finance'), request.path.startswith('/finance') or request.path.startswith('/payments')),
                 ('/analytics','analytics',t('nav_analytics'), request.path.startswith('/analytics'))] %}
 {% elif role == 'staff' %}
-  {% for href, ep, ic, label in [('/staff/trials','staff_trials','users',t('sf_trials')), ('/finance','finance_page','wallet',t('nav_finance')),
+  {% for href, ep, ic, label in [('/money','money_home','plus',t('mn_home')), ('/staff/trials','staff_trials','users',t('sf_trials')), ('/finance','finance_page','wallet',t('nav_finance')),
        ('/players','players_page','users',t('nav_players')), ('/payments','payments_page','file',t('nav_payments')),
        ('/renewals','renewals_page','calendar',t('rn_nav')), ('/analytics','analytics_page','analytics',t('nav_analytics')),
        ('/attendance','attendance_page','attendance',t('nav_attendance')), ('/groups','groups_page','grid',t('nav_groups'))] %}
@@ -381,6 +381,7 @@ form[action^="/coaches"],form[action^="/expenses"],form[action^="/salary"],secti
     <details class="relative">
       <summary class="tb-btn" aria-label="More">{{ icon('settings','w-[18px] h-[18px]') }}</summary>
       <div class="sheet absolute end-0 mt-2 w-56 rows z-50">
+        <a class="row" href="/money">{{ icon('wallet','w-4 h-4') }}{{ t('mn_home') }}</a>
         <a class="row" href="/coaches">{{ icon('whistle','w-4 h-4') }}{{ t('w_nav_coaches') }}</a>
         <a class="row" href="/reports/month">{{ icon('file','w-4 h-4') }}{{ t('w_month_report') }}</a>
         <a class="row" href="/coaches/checkin">{{ icon('qr','w-4 h-4') }}{{ t('w_ci_title') }}</a>
@@ -425,6 +426,15 @@ form[action^="/coaches"],form[action^="/expenses"],form[action^="/salary"],secti
   </div>
 </nav>
 
+<!-- Wolfie: one button in the same place on every page -->
+<button type="button" class="wolfie-fab" onclick="Bot.open()" aria-label="{{ t('assistant_title') }}">{{ t('assistant_title') }}</button>
+<style>
+  .wolfie-fab{position:fixed;inset-inline-end:14px;bottom:calc(76px + env(safe-area-inset-bottom));z-index:30;height:44px;padding:0 18px;border-radius:999px;
+    background:rgb(var(--acc));color:#fff;font-weight:800;box-shadow:0 6px 20px rgb(0 0 0/.25)}
+  @media (min-width:1024px){.wolfie-fab{bottom:20px}}
+  .stack{padding-bottom:56px}
+  @media print{.wolfie-fab{display:none}}
+</style>
 <!-- assistant: a question bar, not a mascot -->
 <div id="botOvl" class="ovl" onclick="if(event.target===this)Bot.close()" style="background:rgba(8,10,14,.35)"></div>
 <div id="botDrawer" class="chat" role="dialog" aria-label="{{ t('assistant_title') }}">
