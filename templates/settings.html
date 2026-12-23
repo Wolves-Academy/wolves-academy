@@ -113,8 +113,8 @@
       <div class="sheet-bd grid grid-cols-3 gap-3">
         <label class="field"><span class="label">{{ t('academy_phone') }}</span>
           <input name="academy_phone" value="{{ st.academy_phone }}" inputmode="tel" class="inp num"></label>
-        <label class="field col-span-2"><span class="label">{{ t('admin_pin') }}</span>
-          <input name="admin_pin" value="{{ st.admin_pin }}" inputmode="numeric" class="inp num"></label>
+{% if pin_login %}        <label class="field col-span-2"><span class="label">{{ t('admin_pin') }}</span>
+          <input name="admin_pin" value="{{ st.admin_pin }}" inputmode="numeric" class="inp num"></label>{% endif %}
         <a href="/coaches" class="col-span-3 sub">{{ t('w_coach_codes_hint') }} <span class="text-accent font-bold">{{ t('w_nav_coaches') }}</span></a>
       </div>
       <div class="sheet-bd ledger-rule grid gap-3">

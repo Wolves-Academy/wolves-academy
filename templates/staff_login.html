@@ -16,7 +16,7 @@
       </div>
     </form>
     <div class="flex justify-center gap-1 mt-5">
-      <a class="tb-txt" href="/login">{{ t('sf_pin_login') }}</a>
+      <a class="tb-txt" href="/login?code=1">{{ t('sf_coach_code' if not pin_login else 'sf_pin_login') }}</a>
       <a class="tb-txt" href="/lang/{{ 'ar' if lang == 'en' else 'en' }}">{{ 'عربي' if lang == 'en' else 'EN' }}</a>
     </div>
   </div>

@@ -129,6 +129,16 @@ def me():
     return g.staff_row
 
 
+def has_owner():
+    """True once an owner has signed in with username and password: from then on the admin PIN is off.
+    A password nobody has used yet does not count, so a typo cannot lock everyone out."""
+    if "has_owner" not in g:
+        with _db() as con:
+            g.has_owner = con.execute("SELECT 1 FROM staff WHERE kind='owner' AND active=1 "
+                                      "AND last_login IS NOT NULL").fetchone() is not None
+    return g.has_owner
+
+
 def allowed(endpoint, row=None):
     row = row or me()
     if not row:

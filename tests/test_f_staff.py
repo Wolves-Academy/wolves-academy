@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """Staff accounts: each role reaches only its own pages, money and the other academy never leak."""
+import os
 import re
 from datetime import date
 from pathlib import Path
@@ -476,4 +477,54 @@ def gate_moneyhome():
     return "GATE_MONEYHOME_OK"
 
 
-main({"moneyhome": gate_moneyhome, "forms": gate_forms, "wolvesonly": gate_wolvesonly, "links": gate_links, "wolfie": gate_wolfie, "matrix": gate_matrix, "money": gate_money_and_academy, "trials": gate_trials, "accounts": gate_accounts})
+def gate_nopin():
+    """Username and password replace the admin PIN once an owner has signed in; coach codes stay."""
+    _seed()
+
+    def pin_of(slug):
+        with db.use_academy(slug):
+            return db.get_settings()["admin_pin"]
+
+    def try_pin(pin, url="/login", academy="wolves"):
+        c = appmod.app.test_client()
+        r = post(c, url, {"academy": academy, "pin": pin})
+        return c, r
+
+    old, r = try_pin(pin_of("wolves"))
+    check(r.status_code == 302, "PIN works while there is no owner")
+    _account("owner")
+    check(try_pin(pin_of("wolves"))[1].status_code == 302, "PIN stays until the owner has really signed in")
+    owner = _signin("owner")
+    check(try_pin(pin_of("wolves"))[1].status_code == 200, "PIN refused once an owner signed in")
+    check(get(old, "/dashboard").status_code == 302, "old PIN session is signed out")
+    r = get(appmod.app.test_client(), "/login")
+    check(r.status_code == 302 and r.headers["Location"].endswith("/staff/login"), "one login page")
+    code = get(appmod.app.test_client(), "/login?code=1").get_data(as_text=True)
+    check('name="pin"' in code, "coach code box kept")
+    with db.use_academy("wolves"):
+        con = db.get_db()
+        con.execute("INSERT INTO coaches (name,code,active) VALUES ('Coach T','55667',1)")
+        con.commit()
+        con.close()
+    check(try_pin("55667", "/login?code=1")[1].status_code == 302, "coach code still signs in")
+
+    settings = get(owner, "/settings").get_data(as_text=True)
+    check('name="admin_pin"' not in settings, "no admin PIN field")
+    before = pin_of("wolves")
+    post(owner, "/settings", {"academy_phone": "1"})
+    check(pin_of("wolves") == before, "saving settings keeps the stored PIN")
+
+    os.environ.pop("RECOVERY_PIN", None)
+    check(try_pin("91827364", "/login?recover=1")[1].status_code == 200, "no recovery without the variable")
+    os.environ["RECOVERY_PIN"] = "1234"
+    check(try_pin("1234", "/login?recover=1")[1].status_code == 200, "a short recovery PIN is ignored")
+    os.environ["RECOVERY_PIN"] = "91827364"
+    check(try_pin("11111111", "/login?recover=1")[1].status_code == 200, "wrong recovery PIN")
+    rec, r = try_pin("91827364", "/login?recover=1")
+    check(r.status_code == 302 and get(rec, "/staff").status_code == 200, "recovery reaches the staff page")
+    os.environ.pop("RECOVERY_PIN")
+    check(get(rec, "/staff").status_code != 200, "recovery ends with the variable")
+    return "GATE_NOPIN_OK"
+
+
+main({"nopin": gate_nopin, "moneyhome": gate_moneyhome, "forms": gate_forms, "wolvesonly": gate_wolvesonly, "links": gate_links, "wolfie": gate_wolfie, "matrix": gate_matrix, "money": gate_money_and_academy, "trials": gate_trials, "accounts": gate_accounts})

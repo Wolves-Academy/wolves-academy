@@ -159,7 +159,7 @@ def too_many_failures_over(academy, key=None):
         con = db.get_db()
         try:
             key = key or "ip:" + client_ip()
-            kind = next((k for k in ("intake:", "staffu:", "staff:") if key.startswith(k)), "ip:")   # these never lock PIN logins
+            kind = next((k for k in ("intake:", "staffu:", "staff:", "recover:") if key.startswith(k)), "ip:")   # these never lock PIN logins
             ip_n = con.execute("SELECT COUNT(*) c FROM login_attempts WHERE key=? AND at>?",
                                (key, since)).fetchone()["c"]
             all_n = con.execute("SELECT COUNT(*) c FROM login_attempts WHERE key LIKE ? AND at>?",

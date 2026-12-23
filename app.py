@@ -7,6 +7,7 @@ Cloudflare quick tunnel (started automatically if cloudflared.exe is present).
 import hashlib
 import io
 import json
+import hmac
 import os
 import re
 import unicodedata
@@ -93,6 +94,21 @@ DAY_AR = {"Sunday": "الأحد", "Monday": "الاثنين", "Tuesday": "الث
 is_local_request = security.is_local_request   # laptop only; never on Vercel or behind a proxy header
 
 
+def recovery_pin():
+    """Break-glass, set only on the host (docs/RECOVERY.md): 8 to 12 digits, anything else is ignored."""
+    pin = os.environ.get("RECOVERY_PIN", "")
+    return pin if re.fullmatch(r"[0-9]{8,12}", pin) else ""
+
+
+def _recovery_mark(pin):
+    return hmac.new(str(app.secret_key).encode(), pin.encode(), "sha256").hexdigest()
+
+
+def _recovery_session():
+    pin = recovery_pin()
+    return bool(pin) and session.get("recovery") == _recovery_mark(pin)
+
+
 def current_role():
     if session.get("staff_id"):                  # a staff login is never upgraded, not even on the laptop
         row = feat_staff.me()
@@ -103,6 +119,9 @@ def current_role():
     if is_local_request():
         return "admin"
     role = session.get("role")
+    if role == "admin" and feat_staff.has_owner() and not _recovery_session():
+        session.clear()                          # PIN sign-in ended when the owner account came into use
+        return None
     if role == "intake":
         return "intake"
     if role == "coach":
@@ -211,10 +230,20 @@ def login():
         nxt = security.safe_local(request.args.get("next"), "")
         store = "amman" if chosen == "intake" else chosen          # where failures are stored
         tkey = "intake:" + security.client_ip() if chosen == "intake" else None   # ...but counted on their own
+        recover = request.args.get("recover") and recovery_pin()
+        if recover:
+            store, tkey = "amman", "recover:" + security.client_ip()
         if not security.attempt(store, tkey):
             return render_template("login.html", error=translate(current_lang(), "too_many_tries"),
                                    chosen=chosen), 429
-        if chosen == "intake":
+        if recover:
+            if security.same(pin, recover):
+                security.clear(store, tkey)
+                session.clear()
+                session.update(role="admin", academy="wolves", admin_of=sorted(db.ACADEMIES),
+                               recovery=_recovery_mark(recover))
+                return redirect("/staff")
+        elif chosen == "intake":
             if security.intake_code_ok(pin):
                 security.clear(store, tkey)
                 session.clear()
@@ -226,8 +255,8 @@ def login():
                 st = db.get_settings()
                 con = db.get_db()
                 try:
-                    is_admin = admin_pin_ok(chosen, pin)
-                    if not is_admin and security.same(pin, st.get("admin_pin")):
+                    is_admin = not feat_staff.has_owner() and admin_pin_ok(chosen, pin)
+                    if not is_admin and not feat_staff.has_owner() and security.same(pin, st.get("admin_pin")):
                         error = translate(current_lang(), "x_default_pin")
                     coach = None if is_admin else db.coach_by_code(con, pin)
                     if coach:
@@ -252,8 +281,12 @@ def login():
                                coach_name=coach["name"])
                 session.permanent = True
                 return redirect(nxt if nxt.startswith("/checkin/") else url_for("attendance_page"))
-        error = error or translate(current_lang(), "wrong_pin")
-    return render_template("login.html", error=error, chosen=chosen)
+        error = error or translate(current_lang(), "sf_err_code" if feat_staff.has_owner() else "wrong_pin")
+    code_only = feat_staff.has_owner() and not (request.args.get("recover") and recovery_pin())
+    if (request.method == "GET" and code_only and not request.args.get("code") and chosen != "intake"
+            and not request.args.get("next", "").startswith("/checkin/")):
+        return redirect(url_for("staff_login"))
+    return render_template("login.html", error=error, chosen=chosen, code_only=code_only)
 
 
 @app.route("/logout")
@@ -320,6 +353,7 @@ def inject_globals():
     lang = current_lang()
     return {
         "role": current_role(), "DAY_AR": DAY_AR, "lang": lang,
+        "pin_login": not feat_staff.has_owner(),
         "dir": "rtl" if lang == "ar" else "ltr",
         "t": lambda key, **kw: translate(lang, key, **kw),
         "wa_num": jordan_wa_number,
@@ -1633,10 +1667,10 @@ def settings_page():
         except ValueError:
             pass
         st["academy_phone"] = (f.get("academy_phone") or "").strip()
-        new_admin = (f.get("admin_pin") or "0000").strip()
+        new_admin = (f.get("admin_pin") or "").strip()
         _c = db.get_db()
         # the admin PIN must never equal a coach's personal code (login checks admin first)
-        if not _c.execute("SELECT 1 FROM coaches WHERE code=?", (new_admin,)).fetchone():
+        if new_admin and not _c.execute("SELECT 1 FROM coaches WHERE code=?", (new_admin,)).fetchone():
             st["admin_pin"] = new_admin
         _c.close()
         st["template_renewal"] = f.get("template_renewal") or st["template_renewal"]

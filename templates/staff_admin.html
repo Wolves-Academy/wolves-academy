@@ -16,6 +16,7 @@
     <a href="/staff/log" class="btn btn-line btn-sm ms-auto">{{ t('sf_log') }}</a></div>
   <div class="sub">{{ t('sf_admin_hint') }} <span dir="ltr">/staff/login</span></div>
   {% if error %}<div class="sheet px-4 py-3 text-bad font-semibold" role="alert">{{ error }}</div>{% endif %}
+  {% if pin_login %}<div class="sheet px-4 py-3 font-semibold">{{ t('sf_pin_ends') }}</div>{% endif %}
   {% if who == 'pin' %}<div class="sheet px-4 py-3 grid gap-2"><span>{{ t('sf_both_hint') }}</span>
     <a class="btn btn-line btn-sm" href="/login?academy={{ other }}&next=/staff">{{ t('sf_both_btn') }} {{ academies[other].name_ar if lang == 'ar' else academies[other].name_en }}</a></div>{% endif %}
   {% if saved %}<div class="sheet px-4 py-3 text-ok font-semibold" role="status">{{ t('sf_saved') }}</div>{% endif %}

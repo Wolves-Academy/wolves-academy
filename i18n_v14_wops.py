@@ -4,7 +4,7 @@
 EN = {
     "w_coaches": "Coaches",
     "w_coaches_sub": "Each coach signs in with their own code. Logins and days worked are tracked per coach.",
-    "w_code_error": "That code is taken or invalid (4-8 digits, not the admin PIN).",
+    "w_code_error": "That code is taken or invalid (4-8 digits).",
     "w_login_code": "Login code", "w_code_auto": "auto 6 digits", "w_copy_code": "Copy code",
     "w_code_copied": "Code copied", "w_new_code": "New code",
     "w_code_new_hint": "Save to generate a new code. The old one stops working.",
@@ -36,7 +36,7 @@ EN = {
 AR = {
     "w_coaches": "المدربين",
     "w_coaches_sub": "كل مدرب بيدخل بكود خاص فيه. الدخول وأيام الشغل بتنحسب لكل مدرب لحاله.",
-    "w_code_error": "هالكود مستخدم أو مش صحيح (4 لـ 8 أرقام، ومش نفس رمز الإدارة).",
+    "w_code_error": "هالكود مستخدم أو مش صحيح (4 لـ 8 أرقام).",
     "w_login_code": "كود الدخول", "w_code_auto": "تلقائي 6 أرقام", "w_copy_code": "انسخ الكود",
     "w_code_copied": "انتسخ الكود", "w_new_code": "كود جديد",
     "w_code_new_hint": "احفظ عشان يطلع كود جديد. القديم بيوقف يشتغل.",
