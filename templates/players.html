@@ -11,23 +11,23 @@
   <a href="/players/{{ p.id }}" class="flex items-center gap-3 flex-1 min-w-0">
     {{ initials(p.full_name) }}
     <div class="flex-1 min-w-0">
-      <div class="flex items-center gap-2 min-w-0">
-        <span class="font-bold truncate">{{ p.full_name }}</span>
+      <div class="flex items-center gap-2 flex-wrap min-w-0">
+        <span class="font-bold name-2">{{ p.full_name }}</span>
         {% if p.status=='pending' %}<span class="tag tag-warn">{{ t('pending_badge') }}</span>{% endif %}
         {% if p.status=='frozen' %}<span class="tag tag-acc">{{ t('st_frozen') }}</span>{% endif %}
         {% if p.status=='left' %}<span class="tag tag-mute">{{ t('st_out') }}</span>{% endif %}{% if p.status=='callback' %}<span class="tag tag-mute">{{ t('st_callback') }}</span>{% endif %}
         {% if not p.trial_used and not info.sub %}<span class="tag tag-ok">{{ t('trial_tag') }}</span>{% endif %}
         {% if info.active and not info.sub.price and sees_money() %}<span class="tag tag-warn">{{ t('w_price_not_set') }}</span>{% endif %}
       </div>
-      <div class="sub truncate mt-0.5">{{ p.school or '' }}{% if p.school %} · {% endif %}{{ gname.get(p.group_id) or p.group_name or '-' }}</div>
+      {% set where = [p.school, gname.get(p.group_id) or p.group_name]|select|join(' · ') %}{% if where %}<div class="sub truncate mt-0.5">{{ where }}</div>{% endif %}
       <div class="mt-1.5 flex items-center gap-2.5 flex-wrap">
         {% if info.active %}
           {{ tally(info.used, info.sub.sessions_total, warn=info.needs_renewal) }}
           <span class="sub num {{ 'text-warn' if info.needs_renewal }}">
             {% if info.upcoming %}{{ t('p_starts', d=info.sub.start_date[8:10] ~ '/' ~ info.sub.start_date[5:7]) }}
             {% else %}{{ t('left_expires', n=info.left, d=info.sub.expiry_date[8:10] ~ '/' ~ info.sub.expiry_date[5:7]) }}{% endif %}</span>
-        {% elif p.status != 'frozen' %}
-          <span class="sub {{ 'text-bad' if p.status == 'active' }}">{{ t('no_active_sub') }}</span>
+        {% elif p.status == 'active' and p.trial_used %}
+          <span class="sub text-bad">{{ t('no_active_sub') }}</span>
         {% endif %}
       </div>
     </div>
@@ -39,6 +39,7 @@
     <a href="https://wa.me/{{ wa_num(p.parent2_phone) }}" target="_blank" rel="noopener" class="btn btn-line btn-sm btn-icon" title="{{ t('wp_mother') }}" aria-label="{{ t('wp_mother') }}">{{ icon('whatsapp','w-4 h-4') }}</a>
     {% elif p.phone %}
     <a href="https://wa.me/{{ wa_num(p.phone) }}" target="_blank" rel="noopener" class="btn btn-line btn-sm btn-icon" title="{{ t('wa_player') }}" aria-label="{{ t('wa_player') }}">{{ icon('whatsapp','w-4 h-4') }}</a>
+    {% else %}<span class="btn btn-sm btn-icon invisible" aria-hidden="true"></span>{# no number: keep the column straight #}
     {% endif %}
   </div>
 </div>

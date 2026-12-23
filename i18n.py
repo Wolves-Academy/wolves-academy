@@ -116,7 +116,7 @@ T = {
     "delete_player": "Delete player", "confirm_delete_player": "Delete this player and all their records? This cannot be undone.",
     "sub_start": "Start date", "sub_used": "Used", "delete_sub": "Delete subscription",
     "confirm_delete_sub": "Delete this subscription and its payment? This cannot be undone.",
-    "trial_tag": "trial",
+    "trial_tag": "Trial",
     "trial_available": "Free trial available", "trial_used_on": "Free trial used on {d}",
     "trial_marked_used": "Trial marked as used",
     "start_subscription": "Start subscription now (they paid)",

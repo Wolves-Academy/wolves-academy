@@ -3,11 +3,11 @@
 {% macro account_fields(r) %}
   {% if r %}<label class="field"><span class="label">{{ t('sf_display') }}</span><input name="name" value="{{ r.name }}" maxlength="40" required class="inp inp-sm"></label>{% endif %}
   {% set kind = r.kind if r else form.get('kind') %}{% set where = r.academy if r else form.get('academy', acad or session.academy) %}
-  <label class="field"><span class="label">{{ t('sf_role') }}</span><select name="kind" class="inp inp-sm">
+  <label class="field col-span-2"><span class="label">{{ t('sf_role') }}</span><select name="kind" class="inp inp-sm">
     {% for k in kinds %}<option value="{{ k }}" {% if kind == k %}selected{% endif %}>{{ t('sf_kind_' ~ k) }}</option>{% endfor %}</select></label>
-  <label class="field"><span class="label">{{ t('sf_academy') }}</span><select name="academy" class="inp inp-sm">
+  <label class="field col-span-2"><span class="label">{{ t('sf_academy') }}</span><select name="academy" class="inp inp-sm">
     {% for slug, a in academies.items() %}<option value="{{ slug }}" {% if where == slug %}selected{% endif %}>{{ a.name_ar if lang == 'ar' else a.name_en }}</option>{% endfor %}</select></label>
-  <label class="field"><span class="label">{{ t('sf_new_password') if r else t('sf_password') }}</span>
+  <label class="field col-span-2"><span class="label">{{ t('sf_new_password') if r else t('sf_password') }}</span>
     <input name="password" type="password" minlength="6" data-format="{{ t('fmt_password') }}" autocomplete="new-password" readonly onfocus="this.removeAttribute('readonly')" data-lpignore="true" data-1p-ignore dir="ltr" class="inp inp-sm" placeholder="{{ '' if r else t('sf_pw_optional') }}"></label>
 {% endmacro %}
 {% block content %}

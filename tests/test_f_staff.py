@@ -164,6 +164,25 @@ def gate_coaches():
     return "GATE_COACHES_OK"
 
 
+def gate_playerlist():
+    """Renewal is only nagged where it applies, and a missing group leaves no stray dash."""
+    _seed()
+    _account("players")
+    with db.use_academy("wolves"):
+        con = db.get_db()
+        for name, status in (("Gone Person Outside", "left"), ("Ring Person Back", "callback")):
+            con.execute("INSERT INTO players (full_name,status,school,trial_used,join_date) VALUES (?,?,'IAS',1,'2026-01-01')",
+                        (name, status))
+        con.commit()
+        con.close()
+    c = _signin("players")
+    for name in ("Gone Person", "Ring Person"):
+        text = get(c, "/players?q=" + name.replace(" ", "+")).get_data(as_text=True)
+        check(name in text and "needs renewal" not in text, f"{name}: no renewal nag")
+        check("IAS · -" not in text, f"{name}: no dash for a missing group")
+    return "GATE_PLAYERLIST_OK"
+
+
 def gate_money_and_academy():
     ids = _seed()
     wid, wgid = ids["wolves"]
@@ -603,4 +622,4 @@ def gate_nopin():
     return "GATE_NOPIN_OK"
 
 
-main({"coaches": gate_coaches, "nopin": gate_nopin, "moneyhome": gate_moneyhome, "forms": gate_forms, "wolvesonly": gate_wolvesonly, "links": gate_links, "wolfie": gate_wolfie, "matrix": gate_matrix, "money": gate_money_and_academy, "trials": gate_trials, "accounts": gate_accounts})
+main({"playerlist": gate_playerlist, "coaches": gate_coaches, "nopin": gate_nopin, "moneyhome": gate_moneyhome, "forms": gate_forms, "wolvesonly": gate_wolvesonly, "links": gate_links, "wolfie": gate_wolfie, "matrix": gate_matrix, "money": gate_money_and_academy, "trials": gate_trials, "accounts": gate_accounts})
