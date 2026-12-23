@@ -250,6 +250,8 @@ def gate_wolfie():
         check("Players out" not in r["text"], f"wrong count answer for {q!r}: {r['text']}")
     r = c.post("/api/assistant", json={"q": "how do i add a player to a group"}, environ_base=REMOTE).get_json()
     check(r["links"][0]["href"] == "/players", "add player to group points at players")
+    r = login("wolves").post("/api/assistant", json={"q": "how many trials"}, environ_base=REMOTE).get_json()
+    check("Amman" not in r["text"], f"PIN admin sees the other academy: {r['text']}")
     _account("owner")
     o = _signin("owner")
     for slug in db.ACADEMIES:
@@ -258,8 +260,6 @@ def gate_wolfie():
     check('name="kind" value="trial"' in t.get("/intake", environ_base=REMOTE).get_data(as_text=True), "staff intake is trial only")
     r = t.post("/api/assistant", json={"q": WOLVES_KID}, environ_base=REMOTE).get_json()
     check(not r["rows"], "trials cannot look players up")
-    r = login("wolves").post("/api/assistant", json={"q": "how many trials"}, environ_base=REMOTE).get_json()
-    check("Amman" not in r["text"], f"PIN admin sees the other academy: {r['text']}")
     p = _signin("players")
     for bad in ("admin", "Owner"):
         r = p.post("/staff/me", data={"name": bad}, environ_base=REMOTE)
