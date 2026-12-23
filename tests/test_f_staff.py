@@ -160,6 +160,7 @@ def gate_coaches():
         check(get(_signin(kind), "/coaches").status_code == 302, f"{kind} has no coaches page")
     page = get(c, "/players").get_data(as_text=True)
     check('<textarea id="chatInput"' in page, "chat box wraps what is typed")
+    check(".chat-body > * { flex-shrink:0; }" in page, "a long answer scrolls instead of being squeezed")
     check('wolfie-btn' in page and 'aria-label="Your AI assistant"' in page and "wolfie-fab" not in page, "Wolfie is a docked logo button")
     return "GATE_COACHES_OK"
 

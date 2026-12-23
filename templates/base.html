@@ -277,7 +277,8 @@
           transition:transform .32s cubic-bezier(.16,1,.3,1); }
   [dir="rtl"] .chat { transform:translateX(-102%); right:auto; left:0; }
   .chat.show { transform:none; }
-  .chat-body { flex:1; overflow-y:auto; padding:16px; display:flex; flex-direction:column; gap:10px; }
+  .chat-body { flex:1; min-height:0; overflow-y:auto; overscroll-behavior:contain; -webkit-overflow-scrolling:touch; padding:16px; display:flex; flex-direction:column; gap:10px; }
+  .chat-body > * { flex-shrink:0; }   /* otherwise a long answer list is squeezed to fit and clipped instead of scrolling */
   .bub { max-width:86%; padding:10px 13px; border-radius:4px; font-size:14px; line-height:1.6; white-space:pre-line; }
   .bub.bot { background:rgb(var(--sheet-2)); border:1px solid rgb(var(--rule-soft)); align-self:flex-start; }
   .bub.me { background:rgb(var(--ink)); color:rgb(var(--sheet)); align-self:flex-end; font-weight:600; }
