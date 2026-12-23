@@ -2138,7 +2138,7 @@ def coaches_save():
     con = db.get_db()
     cid = f.get("id")
     # personal login code: 4-8 digits, unique, never the admin PIN; blank = generate
-    code = re.sub(r"\D", "", f.get("code") or "")
+    code = re.sub(r"\D", "", (f.get("code") if feat_staff.can("finance_page") else "") or "")
     if not code:
         code = (con.execute("SELECT code FROM coaches WHERE id=?", (cid,)).fetchone() or {"code": None})["code"] \
             if cid else None
@@ -2148,8 +2148,11 @@ def coaches_save():
         con.close()
         sep = "&" if "?" in back else "?"
         return redirect(f"{back}{sep}code_error=1")
-    vals = (f.get("name", "").strip(), (f.get("phone") or "").strip(),
-            f.get("salary_type") or "monthly", float(f.get("salary_amount") or 0),
+    pay_type, pay = f.get("salary_type") or "monthly", float(f.get("salary_amount") or 0)
+    if not feat_staff.can("finance_page"):       # whoever cannot see salaries cannot change them either
+        old = con.execute("SELECT salary_type, salary_amount FROM coaches WHERE id=?", (cid,)).fetchone() if cid else None
+        pay_type, pay = (old["salary_type"], old["salary_amount"]) if old else ("monthly", 0)
+    vals = (f.get("name", "").strip(), (f.get("phone") or "").strip(), pay_type, pay,
             1 if f.get("active") else 0, code)
     if cid:
         con.execute("UPDATE coaches SET name=?,phone=?,salary_type=?,salary_amount=?,active=?,code=? WHERE id=?",

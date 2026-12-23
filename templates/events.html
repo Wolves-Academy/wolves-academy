@@ -48,7 +48,7 @@
         {% if e.partner %}<span class="font-semibold text-ink">{{ e.partner }}</span>{% endif %}
         {% if e.start_time %}<span class="num">{{ e.start_time }}{% if e.end_time %}-{{ e.end_time }}{% endif %}</span>{% endif %}
         {% if e.location %}<span>{{ e.location }}</span>{% endif %}
-        {% if e.amount %}<span class="num font-semibold text-ok">{{ money(e.amount) }} JD</span>{% endif %}
+        {% if e.amount and role == 'admin' %}<span class="num font-semibold text-ok">{{ money(e.amount) }} JD</span>{% endif %}
       </div>
       {% if e.notes %}<div class="sub mt-1.5 whitespace-pre-line">{{ e.notes }}</div>{% endif %}
     </div>

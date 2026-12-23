@@ -50,7 +50,12 @@ ALLOW = {
     # players and groups; no money
     "players": ATTENDANCE | {"players_page", "player_card", "player_form", "api_suggest_group", "api_approve",
                              "api_freeze", "api_unfreeze", "groups_page", "groups_save", "api_group_members",
-                             "api_group_remove", "makeup_book", "makeup_cancel", "makeup_keep"},
+                             "api_group_remove", "makeup_book", "makeup_cancel", "makeup_keep",
+                             # runs the coaches too; pay and delete stay with finance and the owners
+                             "coaches_page", "coach_detail", "coaches_save", "coach_present", "api_coaches_day",
+                             "coach_checkin_page", "api_checkin_qr", "coach_wa_checkin", "coach_hours_page",
+                             "coach_hours_save", "coach_hours_bulk", "coach_hours_delete", "portal_set_pin",
+                             "portal_new_link", "portal_unlock"},
     # trials in both academies, plus attendance in their own
     "trials": ATTENDANCE | {"staff_trials", "staff_trial_decline", "intake_page", "intake_groups", "intake_add"},
 }
@@ -69,6 +74,13 @@ PAGES = {
     "api_pay": ("Recorded a payment", "سجّل دفعة"), "money_home": ("Money", "المصاري"),
     "money_pay": ("Record payment", "تسجيل دفعة"), "money_pay_form": ("Record payment", "تسجيل دفعة"),
     "money_expense": ("Add expense", "إضافة مصروف"), "api_renew": ("Renewed", "جدّد اشتراك"),
+    "coaches_page": ("Coaches", "المدربين"), "coach_detail": ("Coach profile", "ملف مدرب"),
+    "coaches_save": ("Saved a coach", "حفظ مدرب"), "coach_present": ("Coach attendance", "حضور مدرب"),
+    "coach_hours_page": ("Coach hours", "ساعات المدرب"), "coach_hours_save": ("Saved coach hours", "حفظ ساعات مدرب"),
+    "coach_hours_bulk": ("Saved coach hours", "حفظ ساعات مدرب"), "coach_hours_delete": ("Removed coach hours", "حذف ساعات مدرب"),
+    "coach_checkin_page": ("Coach check-in", "تسجيل دخول المدربين"), "coach_wa_checkin": ("Sent check-in link", "بعت رابط دخول"),
+    "portal_set_pin": ("Set a coach PIN", "حط رقم سري لمدرب"), "portal_new_link": ("New coach link", "رابط مدرب جديد"),
+    "portal_unlock": ("Unlocked a coach", "فك قفل مدرب"),
 }
 
 

@@ -91,6 +91,79 @@ def _home(kind):
     return {"finance": "/money", "players": "/players", "trials": "/staff/trials"}[kind]
 
 
+def gate_coaches():
+    """The players account runs the coaches, and never sees or changes what they are paid."""
+    _seed()
+    for kind in ("finance", "players", "trials"):
+        _account(kind)
+    with db.use_academy("wolves"):
+        con = db.get_db()
+        con.execute("INSERT INTO coaches (name,code,phone,salary_type,salary_amount,active) "
+                    "VALUES ('Coach Sami','55667','0791234567','monthly',437.5,1)")
+        con.commit()
+        cid = con.execute("SELECT id FROM coaches WHERE name='Coach Sami'").fetchone()["id"]
+        con.close()
+
+    def coach(name="Coach Sami"):
+        with db.use_academy("wolves"):
+            con = db.get_db()
+            r = con.execute("SELECT * FROM coaches WHERE name=?", (name,)).fetchone()
+            con.close()
+        return r
+
+    c = _signin("players")
+    for url in ("/coaches", f"/coaches/{cid}", f"/coaches/{cid}/hours", "/coaches/checkin", "/api/coaches"):
+        r = get(c, url)
+        text = r.get_data(as_text=True)
+        check(r.status_code == 200, f"players {url} -> {r.status_code}")
+        check("437" not in text and "salary_amount" not in text, f"players {url} shows the salary")
+    check('href="/coaches"' in get(c, "/players").get_data(as_text=True), "coaches in the menu")
+    r = post(c, "/coaches/save", {"id": cid, "name": "Coach Sami", "phone": "0790000000", "active": "on",
+                                  "code": "55667", "salary_type": "hour", "salary_amount": "1", "back": "/coaches"})
+    row = coach()
+    check(r.status_code == 302 and row["phone"] == "0790000000", "players edits a coach")
+    check(row["salary_amount"] == 437.5 and row["salary_type"] == "monthly", "salary untouched by players")
+    post(c, "/coaches/save", {"name": "Coach New", "active": "on", "salary_amount": "900", "back": "/coaches"})
+    check(coach("Coach New")["salary_amount"] == 0, "players cannot set a salary on a new coach")
+    check(post(c, f"/coaches/{cid}/portal/pin", {"pin": "4821"}).status_code == 302 and coach()["portal_pin_hash"],
+          "players sets the coach PIN")
+    check(c.post(f"/coaches/{cid}/present", json={}, environ_base=REMOTE).status_code == 200, "coach marked present")
+    check(post(c, f"/coaches/{cid}/pay", {"amount": "5"}).status_code == 403, "players cannot pay a coach")
+    check(post(c, f"/coaches/{cid}/delete", {}).status_code == 403, "players cannot delete a coach")
+    r = c.post("/api/assistant", json={"q": "how do i add a coach"}, environ_base=REMOTE).get_json()
+    check(r["links"] and r["links"][0]["href"] == "/coaches", "Wolfie points at coaches")
+    r = c.post("/api/assistant", json={"q": "وين ساعات المدرب"}, environ_base=REMOTE).get_json()
+    check(r["links"] and r["links"][0]["href"] == "/coaches", "Wolfie points at coaches (Arabic)")
+    with db.use_academy("wolves"):
+        pin = str(db.get_settings()["admin_pin"])
+    r = post(c, "/coaches/save", {"id": cid, "name": "Coach Sami", "active": "on", "code": pin, "back": "/coaches"})
+    check("code_error" not in r.headers["Location"] and coach()["code"] == "55667", "players cannot probe the admin PIN")
+    check('name="code"' not in get(c, f"/coaches/{cid}").get_data(as_text=True), "no code field for players")
+    with db.use_academy("wolves"):
+        con = db.get_db()
+        con.execute("INSERT INTO events (date,title,kind,amount) VALUES ('2099-01-01','Cup','other',612.5)")
+        con.commit()
+        con.close()
+    k = appmod.app.test_client()
+    post(k, "/login?code=1", {"pin": "55667", "academy": "wolves"})
+    r = get(k, "/events")
+    check(r.status_code == 200 and "Cup" in r.get_data(as_text=True), "coach sees the schedule")
+    check("612" not in r.get_data(as_text=True), "coach sees no event money")
+    check(post(c, f"/coaches/{cid}/hours/save", {"week": "2026-12-20", "start_2026-12-21": "16:00",
+                                                 "end_2026-12-21": "18:00"}).status_code == 302, "players edits hours")
+    with db.use_academy("amman"):
+        con = db.get_db()
+        logged = {r["endpoint"] for r in con.execute("SELECT endpoint FROM staff_log").fetchall()}
+        con.close()
+    check({"coach_hours_save", "coach_present", "coaches_save"} <= logged, f"coach edits are logged: {logged}")
+    for kind in ("finance", "trials"):
+        check(get(_signin(kind), "/coaches").status_code == 302, f"{kind} has no coaches page")
+    page = get(c, "/players").get_data(as_text=True)
+    check('<textarea id="chatInput"' in page, "chat box wraps what is typed")
+    check('wolfie-btn' in page and 'aria-label="Your AI assistant"' in page and "wolfie-fab" not in page, "Wolfie is a docked logo button")
+    return "GATE_COACHES_OK"
+
+
 def gate_money_and_academy():
     ids = _seed()
     wid, wgid = ids["wolves"]
@@ -204,7 +277,10 @@ def gate_accounts():
     for _ in range(25):
         r = post(appmod.app.test_client(), "/staff/login", {"username": "boss", "password": "nope-nope"})
     check(r.status_code == 429, "guessing is throttled")
-    check(login("amman") is not None, "staff guessing never locks the PIN login")
+    with db.use_academy("amman"):
+        apin = db.get_settings()["admin_pin"]
+    r = post(appmod.app.test_client(), "/login?code=1", {"academy": "amman", "pin": apin})
+    check(r.status_code != 429, "staff guessing never locks the code box")
     return "GATE_ACCOUNTS_OK"
 
 
@@ -432,7 +508,7 @@ def gate_moneyhome():
     c = _signin("finance")
     check(get(c, "/").headers["Location"].endswith("/money"), "finance lands on the two buttons")
     home = get(c, "/money").get_data(as_text=True)
-    check('href="/money/pay"' in home and 'href="/money/expense"' in home and "wolfie-fab" in home, "buttons and Wolfie")
+    check('href="/money/pay"' in home and 'href="/money/expense"' in home and "wolfie-btn" in home, "buttons and Wolfie")
     check(WOLVES_KID in get(c, "/money/pay").get_data(as_text=True), "search knows the players")
     pid = ids["wolves"][0]
     form = get(c, f"/money/pay/{pid}").get_data(as_text=True)
@@ -527,4 +603,4 @@ def gate_nopin():
     return "GATE_NOPIN_OK"
 
 
-main({"nopin": gate_nopin, "moneyhome": gate_moneyhome, "forms": gate_forms, "wolvesonly": gate_wolvesonly, "links": gate_links, "wolfie": gate_wolfie, "matrix": gate_matrix, "money": gate_money_and_academy, "trials": gate_trials, "accounts": gate_accounts})
+main({"coaches": gate_coaches, "nopin": gate_nopin, "moneyhome": gate_moneyhome, "forms": gate_forms, "wolvesonly": gate_wolvesonly, "links": gate_links, "wolfie": gate_wolfie, "matrix": gate_matrix, "money": gate_money_and_academy, "trials": gate_trials, "accounts": gate_accounts})

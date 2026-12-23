@@ -556,7 +556,7 @@ async function cancelDay(scope){
   goDate(curDate);
 }
 async function loadCoaches(){
-  if ({{ (role != 'admin')|tojson }}) return;   // coaches check themselves in above
+  if ({{ (role != 'admin' and not (role == 'staff' and can('coach_present')))|tojson }}) return;   // coaches check themselves in above
   const r = await fetch(`/api/coaches?date=${curDate}`);
   if (!r.ok) return;
   const d = await r.json();

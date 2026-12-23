@@ -31,7 +31,7 @@ T = {
     "logout": "Logout", "qr_link": "Access QR", "console_sub": "Management Console",
     "coach_mode": "Coach Mode",
     # assistant
-    "assistant_title": "Wolfie", "voice_btn": "Voice typing", "voice_denied": "Allow the microphone to use voice typing.", "voice_fail": "Voice typing did not work here. Use the keyboard mic.", "assistant_sub": "Questions and how-to",
+    "assistant_title": "Wolfie", "voice_btn": "Voice typing", "voice_denied": "Allow the microphone to use voice typing.", "voice_fail": "Voice typing did not work here. Use the keyboard mic.", "assistant_sub": "Your AI assistant",
     "assistant_greeting": "Hi, I'm Wolfie. Ask a question or how to do something.",
     "assistant_ph": "Type your question…", "assistant_err": "Something went wrong, try again.",
     "assistant_open": "Assistant",
@@ -213,7 +213,7 @@ T = {
     "confirm_delete_coach": "بدك تحذف هالمدرب؟",
     "logout": "خروج", "qr_link": "رمز الدخول", "console_sub": "لوحة الإدارة",
     "coach_mode": "وضع المدرب",
-    "assistant_title": "وولفي", "voice_btn": "الكتابة بالصوت", "voice_denied": "اسمح بالمايكروفون عشان تكتب بالصوت.", "voice_fail": "الصوت ما زبط هون. استعمل مايك الكيبورد.", "assistant_sub": "أسئلة وشرح",
+    "assistant_title": "وولفي", "voice_btn": "الكتابة بالصوت", "voice_denied": "اسمح بالمايكروفون عشان تكتب بالصوت.", "voice_fail": "الصوت ما زبط هون. استعمل مايك الكيبورد.", "assistant_sub": "مساعدك الذكي",
     "assistant_greeting": "أهلاً، أنا وولفي. اسألني أو قلي كيف بدك تعمل إشي.",
     "assistant_ph": "اكتب سؤالك…", "assistant_err": "صار خطأ, جرّب كمان مرة.",
     "assistant_open": "المساعد",

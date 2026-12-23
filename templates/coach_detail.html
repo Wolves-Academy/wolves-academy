@@ -33,11 +33,11 @@
         <div class="k">{{ t('w_marks_made') }}</div>
         <div class="v mid num">{{ marks }}</div>
       </div>
-      <a href="/finance#coaches" class="block">
-        <div class="k">{{ t('w_days_month') }}</div>
+      <{{ 'a href="/finance#coaches"'|safe if can('finance_page') else 'div' }} class="block">
+        <div class="k">{{ t('w_days_worked') }}</div>
         <div class="v mid num">{{ month_days }}</div>
-        <div class="s num">{{ t('m_due') }} {{ money(salary.due) }} · {{ t('m_paid') }} {{ money(salary.paid) }}{% if salary.left %} · {{ t('m_left') }} {{ money(salary.left) }}{% endif %}</div>
-      </a>
+        {% if can('finance_page') %}<div class="s num">{{ t('m_due') }} {{ money(salary.due) }} · {{ t('m_paid') }} {{ money(salary.paid) }}{% if salary.left %} · {{ t('m_left') }} {{ money(salary.left) }}{% endif %}</div>{% endif %}
+      </{{ 'a' if can('finance_page') else 'div' }}>
     </div>
   </section>
 
@@ -51,7 +51,7 @@
         <input type="hidden" name="back" value="/coaches/{{ c.id }}">
         <label class="field"><span class="label">{{ t('coach_name') }}</span><input name="name" required value="{{ c.name }}" class="inp"></label>
         <label class="field"><span class="label">{{ t('coach_phone') }}</span><input name="phone" value="{{ c.phone }}" inputmode="tel" placeholder="07XXXXXXXX" class="inp num"></label>
-        <div class="grid grid-cols-2 gap-3">
+        {% if can('finance_page') %}<div class="grid grid-cols-2 gap-3">
           <label class="field"><span class="label">{{ t('salary_type') }}</span>
             <select name="salary_type" class="inp">
               <option value="monthly" {% if c.salary_type=='monthly' %}selected{% endif %}>{{ t('salary_monthly') }}</option>
@@ -59,12 +59,12 @@
               <option value="hour" {% if c.salary_type=='hour' %}selected{% endif %}>{{ t('salary_hour') }}</option>
             </select></label>
           <label class="field"><span class="label">{{ t('salary_amount') }}</span><input name="salary_amount" type="number" step="0.5" min="0" value="{{ c.salary_amount }}" class="inp num"></label>
-        </div>
-        <label class="field"><span class="label">{{ t('w_login_code') }}</span>
+        </div>{% endif %}
+        {% if can('finance_page') %}<label class="field"><span class="label">{{ t('w_login_code') }}</span>
           <div class="flex gap-2">
             <input id="codeInp" name="code" value="{{ c.code or '' }}" inputmode="numeric" pattern="\d{4,8}" data-format="{{ t('fmt_code') }}" placeholder="{{ t('w_code_auto') }}" class="inp num tracking-[.12em]">
             <button type="button" class="btn btn-line shrink-0" onclick='document.getElementById(&quot;codeInp&quot;).value=&quot;&quot;;toast({{ t('w_code_new_hint')|tojson }})'>{{ t('w_new_code') }}</button>
-          </div></label>
+          </div></label>{% endif %}
         <label class="check"><input type="checkbox" name="active" {% if c.active %}checked{% endif %}> {{ t('coach_active') }}</label>
         <button class="btn btn-ink btn-block">{{ t('save') }}</button>
       </form>

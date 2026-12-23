@@ -286,6 +286,17 @@
   .typing { align-self:flex-start; padding:12px 14px; display:flex; gap:5px; }
   .typing i { width:6px; height:6px; border-radius:50%; background:rgb(var(--muted)); animation:blink 1s infinite; }
   .typing i:nth-child(2){animation-delay:.2s} .typing i:nth-child(3){animation-delay:.4s}
+  /* the assistant: the academy mark in a circle with a small spark, docked in the bars so it covers no page control */
+  .wolfie-btn { display:grid; place-items:center; align-self:center; justify-self:center; padding:3px 0; cursor:pointer; background:none; border:0; }
+  .wolfie-mark { position:relative; display:grid; place-items:center; width:52px; height:52px; border-radius:999px; background:#fff;
+    box-shadow:0 0 0 1.5px rgb(var(--acc) / .5), 0 0 0 4px rgb(var(--acc) / .13), 0 4px 12px rgb(20 10 40 / .2);
+    transition:transform .14s cubic-bezier(.23,1,.32,1); }
+  .wolfie-mark img { width:34px; height:auto; }
+  .wolfie-mark svg { position:absolute; top:-3px; inset-inline-end:-3px; width:21px; height:21px; padding:3.5px; border-radius:999px;
+    background:rgb(var(--acc)); color:#fff; box-shadow:0 0 0 2px #fff; }
+  .wolfie-btn:active .wolfie-mark { transform:scale(.94); }
+  .rail .wolfie-btn { flex:none; margin-bottom:8px; align-self:flex-start; padding:4px 6px; }
+  #chatInput { height:46px; min-height:46px; max-height:112px; resize:none; padding:12px 14px; line-height:22px; }
   @keyframes blink { 0%,80%,100%{opacity:.25} 40%{opacity:1} }
 
   .fade-in { animation:fadeIn .4s cubic-bezier(.16,1,.3,1) both; }
@@ -303,8 +314,8 @@
 <link rel="stylesheet" href="/static/app.css?v={{ ASSET_V }}">
 </head>
 <body>
-{% if role == 'staff' %}<style>form[action$="/delete"],[onclick^="togglePresent"]{display:none!important}
-form[action^="/coaches"],form[action^="/expenses"],form[action^="/salary"],section:has(> form[action^="/expenses"]){display:none!important}</style>{% endif %}
+{% if role == 'staff' %}<style>form[action$="/delete"]:not([action*="/hours/"]){display:none!important}
+{% if not can('coaches_save') %}[onclick^="togglePresent"],form[action^="/coaches"],{% endif %}form[action^="/expenses"],form[action^="/salary"],section:has(> form[action^="/expenses"]){display:none!important}</style>{% endif %}
 {% from "_icons.html" import icon %}
 {% from "_logo.html" import logo %}
 
@@ -320,7 +331,8 @@ form[action^="/coaches"],form[action^="/expenses"],form[action^="/salary"],secti
   {% for href, ep, ic, label in [('/money','money_home','plus',t('mn_home')), ('/staff/trials','staff_trials','users',t('sf_trials')), ('/finance','finance_page','wallet',t('nav_finance')),
        ('/players','players_page','users',t('nav_players')), ('/payments','payments_page','file',t('nav_payments')),
        ('/renewals','renewals_page','calendar',t('rn_nav')), ('/analytics','analytics_page','analytics',t('nav_analytics')),
-       ('/attendance','attendance_page','attendance',t('nav_attendance')), ('/groups','groups_page','grid',t('nav_groups'))] %}
+       ('/attendance','attendance_page','attendance',t('nav_attendance')), ('/groups','groups_page','grid',t('nav_groups')),
+       ('/coaches','coaches_page','whistle',t('w_nav_coaches'))] %}
     {% if can(ep) %}{% set _ = NAV.append((href, ic, label, request.path.startswith(href))) %}{% endif %}
   {% endfor %}
 {% else %}
@@ -334,6 +346,7 @@ form[action^="/coaches"],form[action^="/expenses"],form[action^="/salary"],secti
     {{ logo('w-[86px]') }}
     <span class="wordmark">{{ (academy.name_ar if lang == 'ar' else academy.name_en)|upper }}</span>
   </a>
+  <button type="button" class="navlink wolfie-btn" onclick="Bot.open()" aria-label="{{ t('assistant_sub') }}" title="{{ t('assistant_sub') }}"><span class="wolfie-mark"><img src="/static/logo-mark.png" alt=""><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M10 4c.8 5.6 3.4 8.2 9 9-5.6.8-8.2 3.4-9 9-.8-5.6-3.4-8.2-9-9 5.6-.8 8.2-3.4 9-9zM19 0c.35 2.7 1.8 4.15 4.5 4.5-2.7.35-4.15 1.8-4.5 4.5-.35-2.7-1.8-4.15-4.5-4.5C17.200 4.150 18.650 2.700 19 0z"/></svg></span></button>
   <nav class="flex flex-col gap-0.5">
     {% for href, ic, label, on in NAV %}
     <a href="{{ href }}" class="navlink {% if on %}active{% endif %}">{{ icon(ic,'w-[18px] h-[18px]') }}{{ label }}</a>
@@ -355,7 +368,6 @@ form[action^="/coaches"],form[action^="/expenses"],form[action^="/salary"],secti
     <form method="post" action="/staff/switch/{{ 'wolves' if academy_slug != 'wolves' else 'amman' }}"><button class="navlink w-full">{{ icon('renew','w-[18px] h-[18px]') }}{{ t('sf_switch', a=('وولفز' if lang == 'ar' else 'Wolves') if academy_slug != 'wolves' else ('عمّان' if lang == 'ar' else 'Amman')) }}</button></form>{% endif %}
   </nav>
   <div class="foot">
-    <button class="tb-btn" onclick="Bot.open()" title="{{ t('assistant_title') }}" aria-label="{{ t('assistant_title') }}">{{ icon('search','w-[18px] h-[18px]') }}</button>
     <button class="tb-btn" onclick="toggleTheme()" title="Theme" aria-label="Toggle theme"><span class="themeIcon">{{ icon('moon','w-[18px] h-[18px]') }}</span></button>
     <a class="tb-txt" href="/lang/{{ 'ar' if lang == 'en' else 'en' }}">{{ 'عربي' if lang == 'en' else 'EN' }}</a>
     {% if role == 'admin' %}<a class="tb-btn" href="/qr" title="{{ t('qr_link') }}">{{ icon('qr','w-[18px] h-[18px]') }}</a>{% endif %}
@@ -374,7 +386,6 @@ form[action^="/coaches"],form[action^="/expenses"],form[action^="/salary"],secti
     </span>
   </a>
   <div class="ms-auto flex items-center gap-0.5">
-    <button class="tb-btn" onclick="Bot.open()" aria-label="{{ t('assistant_title') }}">{{ icon('search','w-[18px] h-[18px]') }}</button>
     {% if role != 'staff' %}<button class="tb-btn" onclick="toggleTheme()" aria-label="Toggle theme"><span class="themeIcon">{{ icon('moon','w-[18px] h-[18px]') }}</span></button>{% endif %}
     <a class="tb-txt" href="/lang/{{ 'ar' if lang == 'en' else 'en' }}">{{ 'عربي' if lang == 'en' else 'EN' }}</a>
     {% if role == 'admin' %}
@@ -418,23 +429,15 @@ form[action^="/coaches"],form[action^="/expenses"],form[action^="/salary"],secti
 
 {% if role and role != 'intake' %}
 <!-- phone: bottom bar -->
-<nav class="bottombar" style="--n: {{ NAV|length }}" aria-label="Main">
+<nav class="bottombar" style="--n: {{ NAV|length + 1 }}" aria-label="Main">
   <div class="in">
     {% for href, ic, label, on in NAV %}
     <a href="{{ href }}" class="navlink {% if on %}active{% endif %}">{{ icon(ic,'w-[21px] h-[21px]') }}{{ label }}</a>
     {% endfor %}
+    <button type="button" class="navlink wolfie-btn" onclick="Bot.open()" aria-label="{{ t('assistant_sub') }}" title="{{ t('assistant_sub') }}"><span class="wolfie-mark"><img src="/static/logo-mark.png" alt=""><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M10 4c.8 5.6 3.4 8.2 9 9-5.6.8-8.2 3.4-9 9-.8-5.6-3.4-8.2-9-9 5.6-.8 8.2-3.4 9-9zM19 0c.35 2.7 1.8 4.15 4.5 4.5-2.7.35-4.15 1.8-4.5 4.5-.35-2.7-1.8-4.15-4.5-4.5C17.200 4.150 18.650 2.700 19 0z"/></svg></span></button>
   </div>
 </nav>
 
-<!-- Wolfie: one button in the same place on every page -->
-<button type="button" class="wolfie-fab" onclick="Bot.open()" aria-label="{{ t('assistant_title') }}">{{ t('assistant_title') }}</button>
-<style>
-  .wolfie-fab{position:fixed;inset-inline-end:14px;bottom:calc(76px + env(safe-area-inset-bottom));z-index:30;height:44px;padding:0 18px;border-radius:999px;
-    background:rgb(var(--acc));color:#fff;font-weight:800;box-shadow:0 6px 20px rgb(0 0 0/.25)}
-  @media (min-width:1024px){.wolfie-fab{bottom:20px}}
-  .stack{padding-bottom:56px}
-  @media print{.wolfie-fab{display:none}}
-</style>
 <!-- assistant: a question bar, not a mascot -->
 <div id="botOvl" class="ovl" onclick="if(event.target===this)Bot.close()" style="background:rgba(8,10,14,.35)"></div>
 <div id="botDrawer" class="chat" role="dialog" aria-label="{{ t('assistant_title') }}">
@@ -448,10 +451,11 @@ form[action^="/coaches"],form[action^="/expenses"],form[action^="/salary"],secti
   <div class="chat-body" id="chatBody"></div>
   <div class="p-3 border-t border-edge">
     <div class="chips mb-2.5" id="chatChips"></div>
-    <div class="flex gap-2">
+    <div class="flex gap-2 items-end">
       <button type="button" id="micLang" class="btn btn-line btn-sm shrink-0 hidden" onclick="Voice.swap()"></button>
       <button type="button" id="micBtn" class="btn btn-line btn-icon shrink-0 hidden" onclick="Voice.toggle()" aria-label="{{ t('voice_btn') }}" aria-pressed="false">{{ icon('mic','w-4 h-4') }}</button>
-      <input id="chatInput" class="inp min-w-0" placeholder="{{ t('assistant_ph') }}" onkeydown="if(event.key==='Enter')Bot.send()">
+      <textarea id="chatInput" class="inp min-w-0" rows="1" dir="auto" enterkeyhint="send" placeholder="{{ t('assistant_ph') }}" oninput="Bot.grow()"
+        onkeydown="if(event.key==='Enter'&&!event.shiftKey&&!event.isComposing){event.preventDefault();Bot.send()}"></textarea>
       <button onclick="Bot.send()" class="btn btn-ink btn-icon shrink-0" aria-label="Send">{{ icon('send','w-4 h-4') }}</button>
     </div>
   </div>
@@ -522,7 +526,7 @@ const Voice = {
     if(this.rec){ this.rec.stop(); return; }
     const r = new this.Rec(), input = document.getElementById('chatInput');
     r.lang = this.lang; r.interimResults = true;
-    r.onresult = e => { input.value = Array.from(e.results).map(x => x[0].transcript).join(' '); };
+    r.onresult = e => { input.value = Array.from(e.results).map(x => x[0].transcript).join(' '); Bot.grow(); };
     r.onerror = e => { if(e.error !== 'aborted') toast(e.error === 'not-allowed' ? {{ t('voice_denied')|tojson }} : {{ t('voice_fail')|tojson }}); };
     r.onend = () => { if(this.rec === r){ this.rec=null; this.mark(false); input.focus(); } };
     this.rec = r; this.mark(true);
@@ -574,7 +578,8 @@ const Bot = {
       if(!r.ok) throw 0; this.botSay(await r.json()); }catch(e){ this.botSay({text:{{ t('assistant_err')|tojson }}}); }
   },
   typing(){ const b=document.getElementById('chatBody'); b.insertAdjacentHTML('beforeend',`<div class="typing" id="botTyping"><i></i><i></i><i></i></div>`); b.scrollTop=b.scrollHeight; },
-  send(){ const i=document.getElementById('chatInput'); const q=i.value.trim(); if(!q)return; i.value=''; this.ask(q); },
+  grow(){ const i=document.getElementById('chatInput'); i.style.height='auto'; i.style.height=Math.min(i.scrollHeight,112)+'px'; if(i.selectionEnd===i.value.length) i.scrollTop=i.scrollHeight; },
+  send(){ const i=document.getElementById('chatInput'); const q=i.value.trim(); if(!q)return; i.value=''; this.grow(); this.ask(q); },
   async ask(q){
     this.meSay(q); this.typing();
     try{
