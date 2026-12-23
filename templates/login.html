@@ -20,7 +20,7 @@
           {% endfor %}
         </div>
         <label for="pin" class="label block mb-2">{{ t('enter_pin') }}</label>
-        <input id="pin" name="pin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="12" autofocus
+        <input id="pin" name="pin" type="password" inputmode="numeric" pattern="[0-9]*" data-format="{{ t('fmt_digits') }}" maxlength="12" autofocus
                autocomplete="off" aria-invalid="{{ 'true' if error else 'false' }}"
                class="inp num text-center !h-14 !text-[26px] tracking-[0.5em] {{ '!border-bad' if error }}">
         {% if error %}<div class="text-bad text-sm mt-2.5 font-semibold" role="alert">{{ error }}</div>{% endif %}

@@ -14,7 +14,7 @@
 
     <form method="post" action="/coaches/{{ c.id }}/portal/pin" class="flex gap-2 items-end" autocomplete="off">
       <label class="field flex-1"><span class="label">{{ t('x_cp_set_pin') }}</span>
-        <input name="pin" type="password" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" required class="inp num tracking-[.3em]" placeholder="0000" autocomplete="off"></label>
+        <input name="pin" type="password" inputmode="numeric" pattern="[0-9]{4}" data-format="{{ t('fmt_pin4') }}" maxlength="4" required class="inp num tracking-[.3em]" placeholder="0000" autocomplete="off"></label>
       <button class="btn btn-ink">{{ t('save') }}</button>
     </form>
     <div class="sub">{{ t('x_cp_pin_hint') }}</div>

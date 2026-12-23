@@ -62,7 +62,7 @@
         </div>
         <label class="field"><span class="label">{{ t('w_login_code') }}</span>
           <div class="flex gap-2">
-            <input id="codeInp" name="code" value="{{ c.code or '' }}" inputmode="numeric" pattern="\d{4,8}" placeholder="{{ t('w_code_auto') }}" class="inp num tracking-[.12em]">
+            <input id="codeInp" name="code" value="{{ c.code or '' }}" inputmode="numeric" pattern="\d{4,8}" data-format="{{ t('fmt_code') }}" placeholder="{{ t('w_code_auto') }}" class="inp num tracking-[.12em]">
             <button type="button" class="btn btn-line shrink-0" onclick='document.getElementById(&quot;codeInp&quot;).value=&quot;&quot;;toast({{ t('w_code_new_hint')|tojson }})'>{{ t('w_new_code') }}</button>
           </div></label>
         <label class="check"><input type="checkbox" name="active" {% if c.active %}checked{% endif %}> {{ t('coach_active') }}</label>

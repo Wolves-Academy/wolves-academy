@@ -18,7 +18,7 @@ import urllib.parse
 from datetime import date, datetime, timedelta
 from functools import wraps
 
-from flask import (Flask, Response, abort, jsonify, redirect, render_template, request,
+from flask import (g, Flask, Response, abort, jsonify, redirect, render_template, request,
                    send_file, session, url_for)
 
 import database as db
@@ -237,8 +237,12 @@ def login():
                     con.close()
             if is_admin:
                 security.clear(store)
+                # admin PINs typed on this device; both of them may manage owner and trials accounts
+                known = set()
+                if session.get("role") == "admin" and not session.get("staff_id"):
+                    known = set(session.get("admin_of") or [session.get("academy")]) & set(db.ACADEMIES)
                 session.clear()
-                session.update(role="admin", academy=chosen)
+                session.update(role="admin", academy=chosen, admin_of=sorted(known | {chosen}))
                 session.permanent = True
                 return redirect(nxt or url_for("dashboard"))
             if coach:
@@ -2827,6 +2831,7 @@ def intake_add():
     referred = _clean(f.get("referred_by"), 80)
     if kind == "trial" and slug == "wolves" and not source:
         return jsonify({"error": "invalid", "msg": translate(current_lang(), "wo_source_required")}), 400
+    g.log_academy = slug          # the activity log records where it was added, not where the person sits
     with db.use_academy(slug):
         con = db.get_db()
         try:

@@ -54,6 +54,32 @@ ALLOW = {
     # trials in both academies, plus attendance in their own
     "trials": ATTENDANCE | {"staff_trials", "staff_trial_decline", "intake_page", "intake_groups", "intake_add"},
 }
+# what the activity log calls each thing, so it reads as words, not addresses
+PAGES = {
+    "dashboard": ("Dashboard", "الرئيسية"), "attendance_page": ("Attendance", "الحضور"), "players_page": ("Players", "اللاعبين"),
+    "player_card": ("Player profile", "ملف لاعب"), "player_form": ("Player form", "نموذج لاعب"), "finance_page": ("Finance", "المالية"),
+    "payments_page": ("Payments", "الدفعات"), "analytics_page": ("Insights", "التحليلات"), "reports_page": ("Reports", "التقارير"),
+    "renewals_page": ("Renewals", "التجديدات"), "groups_page": ("Groups", "المجموعات"), "groups_save": ("Groups", "المجموعات"),
+    "staff_trials": ("Trials", "التجارب"), "intake_page": ("Add trial", "إضافة تجربة"), "intake_add": ("Add trial", "إضافة تجربة"),
+    "staff_login": ("Signed in", "دخل"), "logout": ("Signed out", "طلع"), "staff_me": ("Name and password", "الاسم وكلمة السر"),
+    "staff_password": ("Password", "كلمة السر"), "staff_admin": ("Staff accounts", "حسابات الموظفين"),
+    "staff_save": ("Staff accounts", "حسابات الموظفين"), "staff_link": ("Setup link", "رابط إعداد"),
+    "staff_log_page": ("Activity log", "سجل النشاط"), "staff_switch": ("Switched academy", "بدّل الأكاديمية"),
+    "api_attendance_mark": ("Marked attendance", "سجّل حضور"), "api_attendance_mark_all": ("Marked attendance", "سجّل حضور"),
+    "api_pay": ("Recorded a payment", "سجّل دفعة"), "api_renew": ("Renewed", "جدّد اشتراك"),
+}
+
+
+def what(entry, lang):
+    """One activity-log line in words; unknown actions keep their address so nothing is hidden."""
+    if entry["detail"]:
+        return entry["detail"]
+    label = PAGES.get(entry["endpoint"])
+    if not label:
+        return f"{entry['method']} {entry['path']}"
+    return label[1 if lang == "ar" else 0]
+
+
 LANDING = {"finance": "finance_page", "players": "players_page", "trials": "staff_trials", "owner": "dashboard"}
 
 
@@ -185,7 +211,7 @@ def _log(resp):
         with _db() as con:
             con.execute("INSERT INTO staff_log (staff_id,at,academy,method,endpoint,path,status,detail) "
                         "VALUES (?,?,?,?,?,?,?,?)",
-                        (sid, now, db_academy(), request.method, ep, request.path[:200],
+                        (sid, now, (request.view_args or {}).get("academy") or g.get("log_academy") or db_academy(), request.method, ep, request.path[:200],
                          403 if g.get("staff_denied") else resp.status_code, g.get("staff_note", "")))
             con.execute("UPDATE staff SET last_seen=? WHERE id=?", (now, sid))
             con.commit()
@@ -214,6 +240,7 @@ def register(app):
     app.after_request(_log)
     app.add_template_global(can, "can")
     app.add_template_global(sees_money, "sees_money")
+    app.add_template_global(what, "log_line")
     dummy = generate_password_hash("no-such-user")
 
     @app.context_processor
@@ -342,7 +369,7 @@ def register(app):
     # ---- account management: owners, or an academy's PIN admin ----
 
     def _manager():
-        """('owner', None) or ('pin', academy); anyone else gets a 404."""
+        """('owner', None) for an owner or a both-PIN admin, ('pin', academy) for a one-PIN admin; else 404."""
         row = me()
         if row:
             if row["kind"] != "owner":
@@ -350,23 +377,15 @@ def register(app):
             return "owner", None
         if host.current_role() != "admin":
             abort(404)
+        if set(session.get("admin_of", [])) >= set(db.ACADEMIES):   # typed both admin PINs on this device
+            return "owner", db.current_academy()
         return "pin", db.current_academy()
 
     def _mine(who, acad, kind, academy):
-        """May this manager touch such an account without proving the other academy's PIN?"""
+        """May this manager touch such an account?"""
         return who == "owner" or (kind not in CROSS and academy == acad)
 
-    def _other_pin_ok(acad):
-        other = next(a for a in db.ACADEMIES if a != acad)
-        pin = (request.form.get("other_pin") or "").strip()
-        if not pin or not security.attempt(other):
-            return False
-        ok = host.admin_pin_ok(other, pin)
-        if ok:
-            security.clear(other)
-        return ok
-
-    def _page(error=None, code=200, link=None):
+    def _page(error=None, code=200, link=None, form=None):
         who, acad = _manager()
         with _db() as con:
             rows = [dict(r) for r in con.execute("SELECT * FROM staff ORDER BY active DESC, kind, name").fetchall()]
@@ -374,6 +393,7 @@ def register(app):
             rows = [r for r in rows if r["academy"] == acad or r["kind"] in CROSS]
         return render_template("staff_admin.html", rows=rows, kinds=KINDS, academies=db.ACADEMIES, who=who,
                                acad=acad, cross=CROSS, error=error, link=link, hours=LINK_HOURS,
+                               form=form or {}, other=next(a for a in db.ACADEMIES if a != db.current_academy()),
                                saved=request.args.get("saved")), code
 
     @app.route("/staff")
@@ -402,7 +422,7 @@ def register(app):
         if not row:
             abort(404)
         lang = host.current_lang()
-        if not _mine(who, acad, row["kind"], row["academy"]) and not _other_pin_ok(acad):
+        if not _mine(who, acad, row["kind"], row["academy"]):
             return _page(host.translate(lang, "sf_err_pin"), 400)
         if not row["active"]:
             return _page(host.translate(lang, "sf_err_off"), 400)
@@ -420,6 +440,12 @@ def register(app):
         user = (f.get("username") or "").strip().lower()
         with _db() as con:
             old = con.execute("SELECT * FROM staff WHERE id=?", (sid,)).fetchone() if sid else None
+        if not sid and not name and user:      # a new account is just a username: the display name follows it
+            name = user.capitalize()
+            for n in range(2, 20):
+                if not _name_taken(name):
+                    break
+                name = f"{user.capitalize()} {n}"
         err = None
         if sid and not old:
             abort(404)
@@ -431,14 +457,13 @@ def register(app):
             err = "sf_err_user"
         elif pw and not MIN_PASSWORD <= len(pw) <= 200:
             err = "sf_err_pass"
-        elif not (_mine(who, acad, kind, academy) and (not old or _mine(who, acad, old["kind"], old["academy"]))) \
-                and not _other_pin_ok(acad):
+        elif not (_mine(who, acad, kind, academy) and (not old or _mine(who, acad, old["kind"], old["academy"]))):
             err = "sf_err_pin"
         active = 1 if not old or f.get("active") else 0
         if not err and old and me() and old["id"] == me()["id"] and (kind != "owner" or not active):
             err = "sf_err_self"
         if err:
-            return _page(host.translate(lang, err), 400)
+            return _page(host.translate(lang, err), 400, form=None if old else f)
         with _db() as con:
             if old:
                 changed = bool(pw) or kind != old["kind"] or academy != old["academy"] or active != old["active"]
@@ -452,7 +477,7 @@ def register(app):
                     g.pop("staff_row", None)
             else:
                 if con.execute("SELECT 1 FROM staff WHERE username=?", (user,)).fetchone():
-                    return _page(host.translate(lang, "sf_err_taken"), 400)
+                    return _page(host.translate(lang, "sf_err_taken"), 400, form=f)
                 con.execute("INSERT INTO staff (username,name,kind,academy,pass_hash,created_at) VALUES (?,?,?,?,?,?)",
                             (user, name, kind, academy, generate_password_hash(pw) if pw else "", _now()))
             con.commit()

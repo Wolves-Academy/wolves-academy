@@ -19,7 +19,7 @@
       {% else %}<div class="sub">{{ t('wa_mode_note') }}</div>{% endif %}
       {% if app_id and es_config %}
       <label class="field max-w-[220px]"><span class="label">{{ t('wa_pin') }}</span>
-        <input id="waPin" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="off" class="inp inp-sm num" dir="ltr"></label>
+        <input id="waPin" inputmode="numeric" pattern="[0-9]{6}" data-format="{{ t('fmt_pin6') }}" maxlength="6" autocomplete="off" class="inp inp-sm num" dir="ltr"></label>
       <div><button type="button" class="btn btn-ink btn-sm" id="waConnect">{{ icon('whatsapp','w-4 h-4') }}{{ t('wa_connect') }}</button>
         <span class="sub" id="waMsg" role="status"></span></div>
       {% else %}<div class="sub">{{ t('wa_connect_missing') }}</div>{% endif %}
@@ -33,7 +33,7 @@
       {% for tp in tpls + [None, None] %}
       <div class="grid grid-cols-12 gap-2 items-end">
         <label class="field col-span-12 sm:col-span-4"><span class="label">{{ t('wa_t_name') }}</span>
-          <input name="name" dir="ltr" value="{{ tp.name if tp else '' }}" class="inp inp-sm" pattern="[a-z0-9_]+" maxlength="100"></label>
+          <input name="name" dir="ltr" value="{{ tp.name if tp else '' }}" class="inp inp-sm" pattern="[a-z0-9_]+" data-format="{{ t('fmt_template') }}" maxlength="100"></label>
         <label class="field col-span-4 sm:col-span-2"><span class="label">{{ t('wa_t_lang') }}</span>
           <input name="language" dir="ltr" value="{{ tp.language if tp else 'ar' }}" class="inp inp-sm" maxlength="6"></label>
         <label class="field col-span-8 sm:col-span-2"><span class="label">{{ t('wa_t_cat') }}</span>

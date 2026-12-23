@@ -375,7 +375,7 @@ form[action^="/coaches"],form[action^="/expenses"],form[action^="/salary"],secti
   </a>
   <div class="ms-auto flex items-center gap-0.5">
     <button class="tb-btn" onclick="Bot.open()" aria-label="{{ t('assistant_title') }}">{{ icon('search','w-[18px] h-[18px]') }}</button>
-    <button class="tb-btn" onclick="toggleTheme()" aria-label="Toggle theme"><span class="themeIcon">{{ icon('moon','w-[18px] h-[18px]') }}</span></button>
+    {% if role != 'staff' %}<button class="tb-btn" onclick="toggleTheme()" aria-label="Toggle theme"><span class="themeIcon">{{ icon('moon','w-[18px] h-[18px]') }}</span></button>{% endif %}
     <a class="tb-txt" href="/lang/{{ 'ar' if lang == 'en' else 'en' }}">{{ 'عربي' if lang == 'en' else 'EN' }}</a>
     {% if role == 'admin' %}
     <details class="relative">
@@ -602,6 +602,12 @@ const Bot = {
 </script>
 <script src="/static/f_money.js?v={{ ASSET_V }}"></script>
 <script src="/static/apple.js?v=2" defer></script>
+<script>
+// a field with data-format says its format in the app's language instead of the browser's "match the requested format"
+document.addEventListener('invalid', e => { const el=e.target, v=el.validity;
+  if (el.dataset.format && (v.patternMismatch || v.tooShort || v.typeMismatch)) el.setCustomValidity(el.dataset.format); }, true);
+['input','change'].forEach(n => document.addEventListener(n, e => e.target.setCustomValidity && e.target.setCustomValidity(''), true));
+</script>
 {% block scripts %}{% endblock %}
 </body>
 </html>

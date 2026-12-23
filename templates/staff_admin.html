@@ -1,15 +1,14 @@
 {% extends "base.html" %}
 {% block title %}{{ t('sf_staff') }}{% endblock %}
 {% macro account_fields(r) %}
-  <label class="field"><span class="label">{{ t('sf_display') }}</span><input name="name" value="{{ r.name if r else '' }}" maxlength="40" required class="inp inp-sm"></label>
+  {% if r %}<label class="field"><span class="label">{{ t('sf_display') }}</span><input name="name" value="{{ r.name }}" maxlength="40" required class="inp inp-sm"></label>{% endif %}
+  {% set kind = r.kind if r else form.get('kind') %}{% set where = r.academy if r else form.get('academy', acad or session.academy) %}
   <label class="field"><span class="label">{{ t('sf_role') }}</span><select name="kind" class="inp inp-sm">
-    {% for k in kinds %}<option value="{{ k }}" {% if r and r.kind == k %}selected{% endif %}>{{ t('sf_kind_' ~ k) }}</option>{% endfor %}</select></label>
+    {% for k in kinds %}<option value="{{ k }}" {% if kind == k %}selected{% endif %}>{{ t('sf_kind_' ~ k) }}</option>{% endfor %}</select></label>
   <label class="field"><span class="label">{{ t('sf_academy') }}</span><select name="academy" class="inp inp-sm">
-    {% for slug, a in academies.items() %}<option value="{{ slug }}" {% if (r and r.academy == slug) or (not r and acad == slug) %}selected{% endif %}>{{ a.name_ar if lang == 'ar' else a.name_en }}</option>{% endfor %}</select></label>
+    {% for slug, a in academies.items() %}<option value="{{ slug }}" {% if where == slug %}selected{% endif %}>{{ a.name_ar if lang == 'ar' else a.name_en }}</option>{% endfor %}</select></label>
   <label class="field"><span class="label">{{ t('sf_new_password') if r else t('sf_password') }}</span>
-    <input name="password" type="password" minlength="6" autocomplete="new-password" dir="ltr" class="inp inp-sm" placeholder="{{ '' if r else t('sf_pw_optional') }}"></label>
-  {% if who == 'pin' %}<label class="field col-span-2"><span class="label">{{ t('sf_other_pin') }}</span>
-    <input name="other_pin" type="password" autocomplete="off" dir="ltr" class="inp inp-sm"></label>{% endif %}
+    <input name="password" type="password" minlength="6" data-format="{{ t('fmt_password') }}" autocomplete="new-password" readonly onfocus="this.removeAttribute('readonly')" data-lpignore="true" data-1p-ignore dir="ltr" class="inp inp-sm" placeholder="{{ '' if r else t('sf_pw_optional') }}"></label>
 {% endmacro %}
 {% block content %}
 <div class="stack">
@@ -17,6 +16,8 @@
     <a href="/staff/log" class="btn btn-line btn-sm ms-auto">{{ t('sf_log') }}</a></div>
   <div class="sub">{{ t('sf_admin_hint') }} <span dir="ltr">/staff/login</span></div>
   {% if error %}<div class="sheet px-4 py-3 text-bad font-semibold" role="alert">{{ error }}</div>{% endif %}
+  {% if who == 'pin' %}<div class="sheet px-4 py-3 grid gap-2"><span>{{ t('sf_both_hint') }}</span>
+    <a class="btn btn-line btn-sm" href="/login?academy={{ other }}&next=/staff">{{ t('sf_both_btn') }} {{ academies[other].name_ar if lang == 'ar' else academies[other].name_en }}</a></div>{% endif %}
   {% if saved %}<div class="sheet px-4 py-3 text-ok font-semibold" role="status">{{ t('sf_saved') }}</div>{% endif %}
   {% if link %}<section class="sheet" role="status"><div class="sheet-bd grid gap-2">
     <b>{{ t('sf_link_for') }} {{ link.name }} (<span dir="ltr">{{ link.user }}</span>)</b>
@@ -42,7 +43,8 @@
   <section class="sheet"><div class="sheet-hd"><h2 class="h-sec">{{ t('sf_add') }}</h2></div>
     <form method="post" action="/staff/save" class="sheet-bd grid grid-cols-2 gap-3">
       <label class="field col-span-2"><span class="label">{{ t('sf_username') }}</span>
-        <input name="username" required pattern="[a-z0-9._\-]{3,30}" autocapitalize="none" autocomplete="off" dir="ltr" class="inp inp-sm"></label>
+        <input name="username" required value="{{ form.get('username', '') }}" maxlength="30" autocapitalize="none" autocomplete="off" data-lpignore="true" data-1p-ignore dir="ltr" class="inp inp-sm">
+        <span class="sub">{{ t('sf_err_user') }}</span></label>
       {{ account_fields(none) }}
       <button class="btn btn-ink btn-sm col-span-2">{{ t('sf_add') }}</button>
     </form></section>

@@ -37,7 +37,7 @@
 </fieldset>
 <label class="field"><span class="label">{{ t('w_grp_wa') }}</span>
   <input name="wa_link" type="url" dir="ltr" value="{{ g.wa_link if g and g.wa_link else '' }}" class="inp"
-         placeholder="https://chat.whatsapp.com/..." pattern="https://(chat\.whatsapp\.com|wa\.me)/.+"></label>
+         placeholder="https://chat.whatsapp.com/..." pattern="https://(chat\.whatsapp\.com|wa\.me)/.+" data-format="{{ t('fmt_walink') }}"></label>
 {% endmacro %}
 {% block content %}
 <div class="stack max-w-[820px]">

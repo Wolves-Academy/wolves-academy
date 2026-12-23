@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """Staff accounts: each role reaches only its own pages, money and the other academy never leak."""
 import re
+from pathlib import Path
 
 from harness import *
 import feat_staff  # noqa: E402
@@ -160,10 +161,14 @@ def gate_accounts():
     with db.use_academy("wolves"):
         wpin = db.get_settings()["admin_pin"]
     for bad in ({"username": "boss", "kind": "owner"}, {"username": "wf", "academy": "wolves"},
-                {"username": "tr", "kind": "trials"}, {"username": "boss", "kind": "owner", "other_pin": "999999"}):
+                {"username": "tr", "kind": "trials"}):
         check(post(admin, "/staff/save", {**base, **bad}).status_code == 400, f"refused without other PIN {bad}")
-    check(post(admin, "/staff/save", {**base, "username": "boss", "name": "Boss", "kind": "owner",
-                                      "other_pin": wpin}).status_code == 302, "owner with both PINs")
+    post(admin, "/login", {"academy": "wolves", "pin": "999999"})
+    check(post(admin, "/staff/save", {**base, "username": "boss", "kind": "owner"}).status_code == 400, "a wrong PIN adds nothing")
+    both = login("amman")
+    check(post(both, "/login", {"academy": "wolves", "pin": wpin}).status_code == 302, "second PIN")
+    check(post(both, "/staff/save", {**base, "username": "Boss", "name": "", "kind": "owner"}).status_code == 302,
+          "owner with both PINs, any case, no display name")
     with db.use_academy("amman"):
         con = db.get_db()
         rows = {r["username"]: dict(r) for r in con.execute("SELECT * FROM staff").fetchall()}
@@ -329,7 +334,9 @@ def gate_links():
         wpin = db.get_settings()["admin_pin"]
     boss = {"username": "boss", "name": "Boss", "kind": "owner", "academy": "amman"}
     check(post(admin, "/staff/save", boss).status_code == 400, "owner needs the other PIN")
-    btok = token(post(admin, "/staff/save", {**boss, "other_pin": wpin}))
+    both = login("amman")
+    post(both, "/login", {"academy": "wolves", "pin": wpin})
+    btok = token(post(both, "/staff/save", boss))
     check(post(admin, "/staff/link", {**boss, "id": row("boss")["id"], "active": "1"}).status_code == 400,
           "owner link needs the other PIN")
     post(admin, "/staff/link", {"id": row("boss")["id"], "name": "Boss", "kind": "players", "academy": "amman",
@@ -380,4 +387,39 @@ def gate_wolvesonly():
     return "GATE_WOLVESONLY_OK"
 
 
-main({"wolvesonly": gate_wolvesonly, "links": gate_links, "wolfie": gate_wolfie, "matrix": gate_matrix, "money": gate_money_and_academy, "trials": gate_trials, "accounts": gate_accounts})
+def gate_forms():
+    """Add account is username + password; every format check says its format."""
+    admin = login("wolves")
+    page = get(admin, "/staff").get_data(as_text=True)
+    check("other_pin" not in page and "pattern=" not in page and 'autocomplete="new-password"' in page, "plain add form")
+    r = post(admin, "/staff/save", {"username": "Ya nal", "kind": "players", "academy": "wolves"})
+    body = r.get_data(as_text=True)
+    check(r.status_code == 400 and "3-30 English letters" in body and 'value="Ya nal"' in body, "format said, typing kept")
+    check(post(admin, "/staff/save", {"username": "Yanal", "kind": "players", "academy": "wolves"}).status_code == 200,
+          "capitals accepted")
+    with db.use_academy("amman"):
+        con = db.get_db()
+        check(con.execute("SELECT name FROM staff WHERE username='yanal'").fetchone()["name"] == "Yanal", "stored lowercase")
+        con.close()
+    for f in Path(appmod.app.root_path, "templates").glob("*.html"):
+        for tag in re.findall(r"<input[^>]*?(?:pattern=|minlength=)(?:\{\{.*?\}\}|[^>])*>", f.read_text(encoding="utf-8"), re.S):
+            if "username" not in tag:
+                check("data-format" in tag, f"{f.name} field without a format message: {tag[:90]}")
+    trial = {"academy": "amman", "kind": "trial", "first_name": "Crossing", "middle_name": "From", "last_name": "Wolves",
+             "phone": "0795550001"}
+    _account("trials")
+    check(post(_signin("trials"), "/intake/add", trial).status_code == 200, "Wolves trials account adds in Amman")
+    am = login("amman")
+    for url in ("/dashboard", "/players"):
+        check("Crossing From Wolves" in get(am, url).get_data(as_text=True), f"Amman admin sees it on {url}")
+    check("Crossing From Wolves" not in get(login("wolves"), "/players").get_data(as_text=True), "and Wolves does not")
+    with db.use_academy("wolves"):
+        wpin = db.get_settings()["admin_pin"]
+    both = login("amman")
+    post(both, "/login", {"academy": "wolves", "pin": wpin})
+    log = get(both, "/staff/log").get_data(as_text=True)
+    check("added trial" in log and "POST /intake/add" not in log and "GET /" not in log, "log reads as words")
+    return "GATE_FORMS_OK"
+
+
+main({"forms": gate_forms, "wolvesonly": gate_wolvesonly, "links": gate_links, "wolfie": gate_wolfie, "matrix": gate_matrix, "money": gate_money_and_academy, "trials": gate_trials, "accounts": gate_accounts})

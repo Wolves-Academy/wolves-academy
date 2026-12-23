@@ -68,7 +68,7 @@
           <label class="field"><span class="label">{{ t('salary_amount') }}</span><input name="salary_amount" type="number" step="0.5" min="0" class="inp num"></label>
         </div>
         <label class="field"><span class="label">{{ t('w_login_code') }}</span>
-          <input name="code" inputmode="numeric" pattern="\d{4,8}" placeholder="{{ t('w_code_auto') }}" class="inp num tracking-[.12em]"></label>
+          <input name="code" inputmode="numeric" pattern="\d{4,8}" data-format="{{ t('fmt_code') }}" placeholder="{{ t('w_code_auto') }}" class="inp num tracking-[.12em]"></label>
         <label class="check"><input type="checkbox" name="active" checked> {{ t('coach_active') }}</label>
         <button class="btn btn-ink btn-block">{{ t('save') }}</button>
       </form>

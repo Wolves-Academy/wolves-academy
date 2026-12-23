@@ -7,9 +7,9 @@
   <div class="sub">{{ t('sf_log_hint') }}</div>
   <section class="sheet"><div class="rows">
     {% for p in people %}
-    <a class="row" href="/staff/log?staff={{ p.id }}"><span class="font-bold truncate">{{ p.name }}</span>
-      <span class="sub">{{ t('sf_kind_' ~ p.kind) }}</span>
-      <span class="end sub num">{% if not p.last_login %}<span class="tag tag-warn">{{ t('sf_never') }}</span>{% else %}{{ t('sf_last') }} {{ local(p.last_seen) }} · {{ t('sf_week', n=counts.get(p.id, 0)) }}{% endif %}</span></a>
+    <a class="row" href="/staff/log?staff={{ p.id }}"><span class="min-w-0 flex-1">
+      <span class="block"><b>{{ p.name }}</b> <span class="sub">{{ t('sf_kind_' ~ p.kind) }}</span></span>
+      <span class="block sub num">{% if not p.last_login %}<span class="tag tag-warn">{{ t('sf_never') }}</span>{% else %}{{ t('sf_last') }} {{ local(p.last_seen) }} · {{ t('sf_week', n=counts.get(p.id, 0)) }}{% endif %}</span></span></a>
     {% else %}<div class="empty">{{ t('sf_none') }}</div>{% endfor %}
   </div></section>
   <section class="sheet"><div class="sheet-hd"><h2 class="h-sec">{{ names.get(sid) or t('sf_all') }}</h2>
@@ -19,7 +19,7 @@
     <div class="row" style="min-height:44px">
       <span class="sub num shrink-0" dir="ltr">{{ local(e.at) }}</span>
       <span class="min-w-0 flex-1"><b>{{ names.get(e.staff_id, '') }}</b> <span class="sub">{{ {'amman': 'عمّان', 'wolves': 'وولفز'}.get(e.academy, e.academy) if lang == 'ar' else e.academy|capitalize }}</span>
-        <span class="block sub truncate" dir="ltr">{{ e.detail or (e.method ~ ' ' ~ e.path) }}</span></span>
+        <span class="block sub break-words" dir="auto">{{ log_line(e, lang) }}</span></span>
       {% if e.status >= 400 %}<span class="end"><span class="tag tag-bad">{{ e.status }}</span></span>{% endif %}
     </div>
     {% else %}<div class="empty">{{ t('sf_none') }}</div>{% endfor %}

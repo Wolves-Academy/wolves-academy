@@ -88,12 +88,12 @@
           <input id="guardian_name" name="guardian_name" value="{{ val('guardian_name') }}" class="inp"></label>
         <label class="field"><span class="label">{{ t('wp_father_phone') }}</span>
           <input id="guardian_phone" name="guardian_phone" value="{{ val('guardian_phone') }}" inputmode="tel"
-                 pattern="07[0-9]{8}" placeholder="07XXXXXXXX" class="inp num" title="07XXXXXXXX"></label>
+                 pattern="07[0-9]{8}" data-format="{{ t('fmt_phone') }}" placeholder="07XXXXXXXX" class="inp num" title="07XXXXXXXX"></label>
         <label class="field"><span class="label">{{ t('wp_mother') }}</span>
           <input name="parent2_name" value="{{ val('parent2_name') }}" class="inp"></label>
         <label class="field"><span class="label">{{ t('wp_mother_phone') }}</span>
           <input name="parent2_phone" value="{{ val('parent2_phone') }}" inputmode="tel"
-                 pattern="07[0-9]{8}" placeholder="07XXXXXXXX" class="inp num" title="07XXXXXXXX"></label>
+                 pattern="07[0-9]{8}" data-format="{{ t('fmt_phone') }}" placeholder="07XXXXXXXX" class="inp num" title="07XXXXXXXX"></label>
         {% if wa_enabled %}
         <label class="field"><span class="label">{{ t('wa_pref') }}</span>
           <select name="contact_pref" class="inp">
